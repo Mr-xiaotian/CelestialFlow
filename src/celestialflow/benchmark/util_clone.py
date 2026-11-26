@@ -62,9 +62,8 @@ def clone_node(
     benchmark 场景仅支持框架内置的 ``TaskExecutor`` / ``TaskSplitter`` /
     ``TaskRouter``。克隆体不会复用原节点的观察者、队列与事件客户端。
 
-    :param node: 要克隆的节点
+    :param node: 要克隆的节点，调用方需保证其为上述三种内置节点之一
     :return: 克隆节点
-    :raises ConfigurationError: 节点类型不在支持范围内
     """
     kwargs = _get_clone_init_kwargs(node)
     if isinstance(node, TaskExecutor):

@@ -49,7 +49,7 @@ def _counts(node: TaskExecutor[Any, Any]) -> dict[str, int]:
 
 
 def _insert_records(sqlite_path: Path, records: list[dict[str, Any]]) -> int:
-    """测试辅助：直接向 sqlite 追加记录，重复 event_id 时跳过。"""
+    """测试辅助：直接向 sqlite 追加记录，重复 input_event_id 时跳过。"""
     conn = connect_db(sqlite_path)
     try:
         inserted = 0
@@ -220,7 +220,7 @@ class TestTaskExecutor:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -229,7 +229,7 @@ class TestTaskExecutor:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 2,
@@ -238,7 +238,7 @@ class TestTaskExecutor:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s1",
                     "status": "pending",
                     "task_json": 3,
@@ -247,7 +247,7 @@ class TestTaskExecutor:
                     "ts": 3.0,
                 },
                 {
-                    "event_id": 4,
+                    "input_event_id": 4,
                     "node": "other",
                     "status": "failed",
                     "task_json": 99,
@@ -275,7 +275,7 @@ class TestTaskExecutor:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -284,7 +284,7 @@ class TestTaskExecutor:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 2,
@@ -293,7 +293,7 @@ class TestTaskExecutor:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 3,
@@ -324,7 +324,7 @@ class TestTaskExecutor:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -333,7 +333,7 @@ class TestTaskExecutor:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 2,
@@ -342,7 +342,7 @@ class TestTaskExecutor:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s1",
                     "status": "pending",
                     "task_json": 3,

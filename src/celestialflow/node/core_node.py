@@ -490,6 +490,7 @@ class BaseTaskNode[T, R, Y]:
         :param task_source: 任务源
         :param if_put_signal: 是否注入终止信号，默认 True
         :param log_level: 日志过滤级别，默认 ``DEFAULT_LOG_LEVEL``
+        :param interval: 节拍时钟基准周期（秒），默认 ``DEFAULT_TICK_INTERVAL``
         :return: ``None``
         :raises InvalidOptionError: ``log_level`` 不在允许的级别集合中时
         """
@@ -529,6 +530,7 @@ class BaseTaskNode[T, R, Y]:
         :param task_source: 任务源
         :param if_put_signal: 是否注入终止信号，默认 True
         :param log_level: 日志过滤级别，默认 ``DEFAULT_LOG_LEVEL``
+        :param interval: 节拍时钟基准周期（秒），默认 ``DEFAULT_TICK_INTERVAL``
         :return: ``None``
         :raises InvalidOptionError: ``log_level`` 不在允许的级别集合中时
         """
@@ -569,6 +571,7 @@ class BaseTaskNode[T, R, Y]:
         :param filter_by_error_type: 是否按当前执行器的 ``retry_exceptions`` 过滤
             ``error_type``，默认 ``False``
         :param log_level: 日志过滤级别，默认 ``DEFAULT_LOG_LEVEL``
+        :param interval: 节拍时钟基准周期（秒），默认 ``DEFAULT_TICK_INTERVAL``
         """
         statuses = ["failed", "pending"] if statuses is None else statuses
         grouped_tasks = load_tasks_grouped_by_node(db_path, statuses)
@@ -590,7 +593,7 @@ class BaseTaskNode[T, R, Y]:
 
     def _prepare_start(self) -> None:
         """
-        启动前准备：重置运行期状态并广播启动事件。
+        启动前准备：广播节点启动事件。
 
         :return: ``None``
         """

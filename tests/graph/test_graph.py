@@ -29,7 +29,7 @@ from conftest import metrics_of
 
 
 def _insert_records(sqlite_path, records: list[dict[str, object]]) -> int:
-    """测试辅助：直接向 sqlite 追加记录，重复 event_id 时跳过。"""
+    """测试辅助：直接向 sqlite 追加记录，重复 input_event_id 时跳过。"""
     conn = connect_db(sqlite_path)
     try:
         inserted = 0
@@ -230,7 +230,7 @@ class TestTaskGraphBasic:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -239,7 +239,7 @@ class TestTaskGraphBasic:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 2,
@@ -248,7 +248,7 @@ class TestTaskGraphBasic:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s2",
                     "status": "failed",
                     "task_json": 10,
@@ -257,7 +257,7 @@ class TestTaskGraphBasic:
                     "ts": 3.0,
                 },
                 {
-                    "event_id": 4,
+                    "input_event_id": 4,
                     "node": "s2",
                     "status": "pending",
                     "task_json": 20,
@@ -286,7 +286,7 @@ class TestTaskGraphBasic:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -295,7 +295,7 @@ class TestTaskGraphBasic:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 2,
@@ -304,7 +304,7 @@ class TestTaskGraphBasic:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s2",
                     "status": "failed",
                     "task_json": 10,
@@ -313,7 +313,7 @@ class TestTaskGraphBasic:
                     "ts": 3.0,
                 },
                 {
-                    "event_id": 4,
+                    "input_event_id": 4,
                     "node": "s2",
                     "status": "failed",
                     "task_json": 20,
@@ -344,7 +344,7 @@ class TestTaskGraphBasic:
             sqlite_path,
             [
                 {
-                    "event_id": 1,
+                    "input_event_id": 1,
                     "node": "s1",
                     "status": "failed",
                     "task_json": 1,
@@ -353,7 +353,7 @@ class TestTaskGraphBasic:
                     "ts": 1.0,
                 },
                 {
-                    "event_id": 2,
+                    "input_event_id": 2,
                     "node": "s1",
                     "status": "pending",
                     "task_json": 2,
@@ -362,7 +362,7 @@ class TestTaskGraphBasic:
                     "ts": 2.0,
                 },
                 {
-                    "event_id": 3,
+                    "input_event_id": 3,
                     "node": "s2",
                     "status": "failed",
                     "task_json": 10,
@@ -371,7 +371,7 @@ class TestTaskGraphBasic:
                     "ts": 3.0,
                 },
                 {
-                    "event_id": 4,
+                    "input_event_id": 4,
                     "node": "s2",
                     "status": "pending",
                     "task_json": 20,

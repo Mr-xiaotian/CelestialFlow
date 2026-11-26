@@ -44,10 +44,10 @@ def run_reporting_resources(
     :param observers: 运行主体自身的观察者 hub
     :param tickers: 运行主体自身的节拍 hub，上报用的 ticker 会注册到这里
     :param injection_target: 任务注入目标，通常是任务图自身
-    :param log_level: :class:`LogObserver` 的日志过滤级别，默认
-        ``DEFAULT_LOG_LEVEL``
+    :param log_level: :class:`LogObserver` 的日志过滤级别，必填；默认值由
+        上层运行入口提供
     :param report: 远程上报配置，必填
-    :param interval: 时钟基准周期（秒），各 ticker 以 ``tick_period`` 缩放
+    :param interval: 时钟基准周期（秒），必填；各 ticker 以 ``tick_period`` 缩放
     :return: ``None``
     :raises InvalidOptionError: ``log_level`` 不在允许的级别集合中时
     """
@@ -108,9 +108,9 @@ def run_local_resources(
 
     :param observers: 运行主体自身的观察者 hub
     :param tickers: 运行主体自身的节拍 hub
-    :param log_level: :class:`LogObserver` 的日志过滤级别，默认
-        ``DEFAULT_LOG_LEVEL``
-    :param interval: 时钟基准周期（秒），各 ticker 以 ``tick_period`` 缩放
+    :param log_level: :class:`LogObserver` 的日志过滤级别，必填；默认值由
+        上层运行入口提供
+    :param interval: 时钟基准周期（秒），必填；各 ticker 以 ``tick_period`` 缩放
     :return: ``None``
     :raises InvalidOptionError: ``log_level`` 不在允许的级别集合中时
     """
