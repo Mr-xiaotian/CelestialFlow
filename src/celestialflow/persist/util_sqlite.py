@@ -40,15 +40,6 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
     :param conn: 已建立的 sqlite 连接
     :return: None
     """
-    table_names = {
-        str(row["name"])
-        for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
-    }
-    if "records" in table_names and "status" not in table_names:
-        _ = conn.execute("ALTER TABLE records RENAME TO status")
-
     # 当前状态快照表：供 restore_db 与结果查询使用。
     _ = conn.execute(
         """
@@ -90,31 +81,6 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
         )
         """
     )
-    # 兼容旧库：为缺少 retry_times 列的历史表补充默认列。
-    columns = {
-        str(row["name"])
-        for row in conn.execute("PRAGMA table_info(status)").fetchall()
-    }
-    if "input_event_id" not in columns:
-        _ = conn.execute("ALTER TABLE status ADD COLUMN input_event_id INTEGER")
-    if "current_event_id" not in columns:
-        _ = conn.execute("ALTER TABLE status ADD COLUMN current_event_id INTEGER")
-    if "retry_times" not in columns:
-        _ = conn.execute(
-            "ALTER TABLE status ADD COLUMN retry_times INTEGER NOT NULL DEFAULT 0"
-        )
-    columns = {
-        str(row["name"])
-        for row in conn.execute("PRAGMA table_info(status)").fetchall()
-    }
-    if "event_id" in columns:
-        _ = conn.execute(
-            """
-            UPDATE status
-            SET input_event_id = COALESCE(input_event_id, event_id),
-                current_event_id = COALESCE(current_event_id, event_id)
-            """
-        )
     # 为常用查询条件建立索引，减少筛选和排序开销。
     _ = conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_status_input_event_id ON status(input_event_id)"
@@ -144,15 +110,15 @@ def normalize_record(record: dict[str, Any]) -> dict[str, Any] | None:
     """
     将状态快照归一化为 sqlite 可写格式。
 
-    非业务记录会返回 ``None``。业务记录必须显式提供 ``node`` 与
-    ``status``。``input_event_id`` 缺失时会兼容读取旧字段 ``event_id``；
-    ``current_event_id`` 缺失时默认与 ``input_event_id`` 相同。
+    非业务记录会返回 ``None``。业务记录必须显式提供 ``input_event_id``、
+    ``node`` 与 ``status``；``current_event_id`` 缺失时默认与
+    ``input_event_id`` 相同。
 
     :param record: 原始状态字典
     :return: 可直接写入 sqlite 的参数字典，或 ``None``
     :rtype: dict[str, Any] | None
     """
-    input_event_id = record.get("input_event_id", record.get("event_id"))
+    input_event_id = record.get("input_event_id")
     if input_event_id is None:
         return None
     current_event_id = record.get("current_event_id", input_event_id)

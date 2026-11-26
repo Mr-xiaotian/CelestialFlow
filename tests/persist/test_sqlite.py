@@ -68,7 +68,7 @@ def sample_errors():
             "ts": 1.0,
             "node": "s1",
             "status": "failed",
-            "event_id": 1,
+            "input_event_id": 1,
             "error_type": "ValueError",
             "error_message": "bad value",
             "task_json": {"id": 1, "label": "TaskOne"},
@@ -77,7 +77,7 @@ def sample_errors():
             "ts": 2.0,
             "node": "s2",
             "status": "failed",
-            "event_id": 2,
+            "input_event_id": 2,
             "error_type": "RuntimeError",
             "error_message": "boom happened",
             "task_json": ["A", "B"],
@@ -86,7 +86,7 @@ def sample_errors():
             "ts": 3.0,
             "node": "s1",
             "status": "failed",
-            "event_id": 3,
+            "input_event_id": 3,
             "error_type": "TypeError",
             "error_message": "wrong type",
             "task_json": "PlainTask",
@@ -177,10 +177,24 @@ class TestSpliteUtils:
     def test_normalize_record_requires_node_and_status(self):
         """测试业务记录必须显式提供 node 与 status。"""
         with pytest.raises(KeyError, match="node"):
-            normalize_record({"event_id": 1, "status": "failed", "task_json": {}})
+            normalize_record({"input_event_id": 1, "status": "failed", "task_json": {}})
 
         with pytest.raises(KeyError, match="status"):
-            normalize_record({"event_id": 1, "node": "s1", "task_json": {}})
+            normalize_record({"input_event_id": 1, "node": "s1", "task_json": {}})
+
+    def test_normalize_record_requires_input_event_id(self):
+        """测试只带旧字段 event_id 的记录不再被接受。"""
+        assert (
+            normalize_record(
+                {
+                    "event_id": 1,
+                    "node": "s1",
+                    "status": "failed",
+                    "task_json": {},
+                }
+            )
+            is None
+        )
 
     def test_normalize_event_record(self):
         """测试事件记录会被归一化为 sqlite 可写格式。"""
@@ -325,7 +339,7 @@ class TestSpliteUtils:
     def test_promote_record_to_failed_by_input_event_id(self, sqlite_path, sample_errors):
         """测试按 input_event_id 更新状态与错误信息。"""
         waiting_record = {
-            "event_id": 9,
+            "input_event_id": 9,
             "node": "s9",
             "status": "waiting",
             "task_json": {"value": 9},
@@ -360,7 +374,7 @@ class TestSpliteUtils:
     def test_promote_record_to_success_by_input_event_id(self, sqlite_path):
         """测试按 input_event_id 将状态晋升为 success 并写入结果。"""
         pending_record = {
-            "event_id": 8,
+            "input_event_id": 8,
             "node": "s8",
             "status": "pending",
             "task_json": {"value": 8},
@@ -394,7 +408,7 @@ class TestSpliteUtils:
     def test_update_retry_by_input_event_id(self, sqlite_path):
         """测试按 input_event_id 更新 pending 状态的重试信息，状态保持不变。"""
         pending_record = {
-            "event_id": 7,
+            "input_event_id": 7,
             "node": "s7",
             "status": "pending",
             "task_json": {"value": 7},
@@ -477,7 +491,7 @@ class TestSpliteUtils:
     def test_load_task_result_records(self, sqlite_path):
         """测试任务-结果配对读取。"""
         pending_record = {
-            "event_id": 8,
+            "input_event_id": 8,
             "node": "s8",
             "status": "pending",
             "task_json": {"value": 8},
