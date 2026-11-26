@@ -51,7 +51,7 @@ def build_log_records(count: int) -> list[LogRecord]:
 
 def build_lifecycle_insert_records(count: int) -> list[InsertRecord]:
     return [
-        InsertRecord(event_id=i, ts=0.0, node="BenchStage", task=i)
+        InsertRecord(input_event_id=i, ts=0.0, node="BenchStage", task=i)
         for i in range(count)
     ]
 

@@ -141,7 +141,7 @@ async def async_split_pair(x: int) -> list[int]:
 
 def route_by_parity(x: int) -> dict[str, int]:
     """按奇偶将任务路由到不同下游。"""
-    return {"even": x} if x % 2 == 0 else {"odd": x}
+    return {"NodeEven": x} if x % 2 == 0 else {"NodeOdd": x}
 
 
 async def async_route_by_parity(x: int) -> dict[str, int]:

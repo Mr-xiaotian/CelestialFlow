@@ -11,7 +11,14 @@ from celestialflow.persist.core_log import LogObserver
 from celestialflow.reporter import InjectionTicker, PushObserver, SnapshotTicker
 from celestialflow.runtime.core_config import DEFAULT_REPORT_URL, ReportConfig
 from celestialflow.runtime.util_errors import InvalidOptionError
-from celestialflow.ticker import TickClock, Ticker, TickEvent, TickHub
+from celestialflow.runtime.util_log_level import DEFAULT_LOG_LEVEL
+from celestialflow.ticker import (
+    DEFAULT_TICK_INTERVAL,
+    TickClock,
+    Ticker,
+    TickEvent,
+    TickHub,
+)
 
 
 class _InjectionTarget:
@@ -102,7 +109,12 @@ class TestTickResources:
         hub.add_ticker(_LoggingTicker(events, 'ticker'))
         _patch_recording_clock(monkeypatch, events)
 
-        with run_local_resources(ObserverHub(), hub):
+        with run_local_resources(
+            ObserverHub(),
+            hub,
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
+        ):
             assert events == ['ticker-start', 'clock-start']
 
         assert events == ['ticker-start', 'clock-start', 'clock-stop', 'ticker-stop']
@@ -113,7 +125,12 @@ class TestTickResources:
         hub = TickHub()
         _patch_recording_clock(monkeypatch, events)
 
-        with run_local_resources(ObserverHub(), hub):
+        with run_local_resources(
+            ObserverHub(),
+            hub,
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
+        ):
             hub.add_ticker(_LoggingTicker(events, 'late'))
             assert events == ['clock-start', 'late-start']
 
@@ -130,6 +147,8 @@ class TestReportingResources:
             observers,
             TickHub(),
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             # 指标观察者 + lifecycle + log + PushObserver
@@ -144,6 +163,8 @@ class TestReportingResources:
             ObserverHub(),
             tickers,
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             assert isinstance(tickers.find(SnapshotTicker), SnapshotTicker)
@@ -162,6 +183,8 @@ class TestReportingResources:
             ObserverHub(),
             tickers,
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             pass
@@ -185,6 +208,8 @@ class TestReportingResources:
             ObserverHub(),
             TickHub(),
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             pass
@@ -202,6 +227,8 @@ class TestReportingResources:
                 ObserverHub(),
                 TickHub(),
                 _InjectionTarget(),
+                log_level=DEFAULT_LOG_LEVEL,
+                interval=DEFAULT_TICK_INTERVAL,
                 report=ReportConfig(url='http://127.0.0.1:9000'),
             ):
                 raise RuntimeError('boom')
@@ -219,6 +246,8 @@ class TestReportingResources:
             ObserverHub(),
             TickHub(),
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             pass
@@ -236,6 +265,8 @@ class TestReportingResources:
             ObserverHub(),
             TickHub(),
             _InjectionTarget(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(),
         ):
             pass
@@ -252,6 +283,7 @@ class TestReportingResources:
             TickHub(),
             _InjectionTarget(),
             log_level='error',
+            interval=DEFAULT_TICK_INTERVAL,
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             log_observers = [
@@ -273,6 +305,7 @@ class TestReportingResources:
                 TickHub(),
                 _InjectionTarget(),
                 log_level='VERBOSE',
+                interval=DEFAULT_TICK_INTERVAL,
                 report=ReportConfig(url='http://127.0.0.1:9000'),
             ):
                 pass
@@ -284,7 +317,12 @@ class TestLocalResources:
         monkeypatch.chdir(tmp_path)
         observers = ObserverHub()
 
-        with run_local_resources(observers, TickHub()):
+        with run_local_resources(
+            observers,
+            TickHub(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
+        ):
             snapshot = observers._snapshot()
             # 指标观察者 + lifecycle + log
             assert len(snapshot) == 3
@@ -295,7 +333,12 @@ class TestLocalResources:
         monkeypatch.chdir(tmp_path)
         observers = ObserverHub()
 
-        with run_local_resources(observers, TickHub(), log_level='error'):
+        with run_local_resources(
+            observers,
+            TickHub(),
+            log_level='error',
+            interval=DEFAULT_TICK_INTERVAL,
+        ):
             log_observers = [
                 observer
                 for observer in observers._snapshot()
@@ -309,7 +352,12 @@ class TestLocalResources:
         monkeypatch.chdir(tmp_path)
 
         with pytest.raises(InvalidOptionError):
-            with run_local_resources(ObserverHub(), TickHub(), log_level='VERBOSE'):
+            with run_local_resources(
+                ObserverHub(),
+                TickHub(),
+                log_level='VERBOSE',
+                interval=DEFAULT_TICK_INTERVAL,
+            ):
                 pass
 
     def test_stops_persistence_on_exit(self, tmp_path, monkeypatch):
@@ -318,7 +366,12 @@ class TestLocalResources:
         stopped: list[str] = []
         _patch_recording_observers(monkeypatch, stopped)
 
-        with run_local_resources(ObserverHub(), TickHub()):
+        with run_local_resources(
+            ObserverHub(),
+            TickHub(),
+            log_level=DEFAULT_LOG_LEVEL,
+            interval=DEFAULT_TICK_INTERVAL,
+        ):
             pass
 
         assert set(stopped) == {'lifecycle', 'log'}
