@@ -1,6 +1,6 @@
 # 更新日志（Change Log）
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/28
 
 - 2021: 建立一个支持多线程与单线程处理函数的类
 - 2023: 在 GPT-4 帮助下添加多进程与协程运行模式
@@ -541,3 +541,24 @@
     - 在 `lifecycle` 中用明确的dataclass取代 `dict[str, Any]`
     - `graph` 与 `node` 中不再存储 `_lifecycle_db_path`
     - 归一化 `graph.run` 与 `graph.inject_tasks` 的输入参数类型
+- 3.3.5
+  - feat:
+    - [IMPORTANT] 在lifecycle的sqlite中多添加 `event` 与 `parent_evnet` 两张表
+      - 用于在无外部 `celestiaftree` 的情况下记录事件因果关系
+    - `graph` 和 `node` 中都可以通过 `add_ticker` 来自主添加 `Ticker`, 并且在 `*.run` 中新添 `interval` 用于控制 `TickerClock` 的基本间隔
+    - `clone_executor` 改名 `clone_node`, 现在可以克隆任意node
+  - refactor:
+    - [IMPORTANT] 大幅重构整个 `ticker` 
+      - 目前 `TickerHub` 继承于 `Ticker`, 两者都不负责计时, 而是由单独的 `TickerClock` 来计时与唤醒 `Ticker`
+    - 将两个运行时控制函数 `run_graph_resources/run_node_resources` 改名为 `run_local_resources/run_reporting_resources`, 以更贴合使用场景
+    - 在 `observer/ticker` 中添加 `start/end` 方法以控制资源启动与关闭
+    - 添加 `PushObserver` 来统一管理相关的 `spout/inlet`
+      - 如同上个版本的 `log` 与 `lifecycle`
+    - 不再为了处理graph结束时的最后一轮上报snapshot而将snapshot ticker强行添加 `observer` 特性, 而是在push observer中自主调用 `MetricObserver` 来完成上报
+    - `TaskInputEvent` 事件中添加 `parent_ids` 属性
+    - 将lifecycle中原有 `records` 表改名 `status`, 并将原有的 `event_id` 属性拆为 `input_event_id` 与 `currect_event_id`
+  - fix:
+    - 修复bench函数因为新加入参数而无法运行的问题
+  - chore:
+    - 添加 `demo_ctree` 用于展示如何使用 `celestialtree` 库来外部记录事件
+    - 在 `bench_graph_mode` 中添加 `bench_graph_3`, 用以展示新 `clone_node`
