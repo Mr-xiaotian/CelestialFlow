@@ -1,6 +1,6 @@
 # bench/bench_http_grpc.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -17,7 +17,15 @@
 三个场景共用同一套图结构：
 
 ```python
-task_splitter = TaskSplitter("splitter")
+from typing import Any
+
+from celestialflow import TaskChain, TaskSplitter, TaskExecutor
+
+
+def no_op(n: Any) -> Any:
+    return n
+
+task_splitter = TaskSplitter("splitter", no_op)
 process_node = TaskExecutor(
     "ProcessNoOp", no_op, execution_mode="thread", max_workers=50
 )
@@ -25,14 +33,14 @@ chain = TaskChain("bench_xxx", [task_splitter, process_node])
 ```
 
 - **图结构**：`TaskSplitter → TaskExecutor` 的简单链
-- **任务**：`no_op` 恒等函数，输入为 `{"splitter": [range(int(1e4))]}`
+- **任务**：`no_op` 恒等函数，输入为 `{"splitter": [range(10_000)]}`
 - **配置**：`TaskSplitter` 使用默认 `execution_mode="serial"`（串行展开）；`TaskExecutor` 显式设置 `execution_mode="thread"`、`max_workers=50`
 - **计时**：`start_perf = time.perf_counter()` 在 `chain.run()` 之前，`end_time = time.perf_counter()` 在其之后，直接 `print(f"{场景名}: {end_time - start_perf}")`，不做多轮统计
 
 ## 关键配置
 
 - `ctree_host`、`ctree_http_port`、`ctree_grpc_port` 通过 `load_dotenv()` 从 `.env` 读取，默认值分别为 `127.0.0.1`、`7777`、`7778`
-- `bench_no_ctree` 中保留了一行被注释的 `# chain.set_ctree(False)`，当前未启用
+- `bench_no_ctree` 完全不调用 `chain.set_ctree()`，因此图中各节点沿用初始化时的 `LocalEventClient`
 
 ## 可能出现的问题
 
@@ -90,7 +98,7 @@ def main():
 
 ### 调整任务规模
 
-由 `TaskSplitter` 展开 `range(1e4)`，可修改为更大或更小：
+由 `TaskSplitter` 展开 `range(10_000)`，可修改为更大或更小：
 
 ```python
 # 快速验证（少量任务）

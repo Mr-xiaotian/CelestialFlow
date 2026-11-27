@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/core_config.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 `runtime/core_config.py` 定义**由运行入口显式传入**的运行期配置类型。它不读取宿主项目的 `pyproject.toml`——上报是否启用、上报到哪里，完全由调用方决定。
 
@@ -16,7 +16,7 @@ flowchart LR
         D["DEFAULT_REPORT_URL<br/>默认上报地址"]
         R["ReportConfig<br/>frozen + slots"]
     end
-    R -->|"report=对象"| ON["启用远程上报<br/>PushSpout / PushInlet / Ticker"]
+    R -->|"report=对象"| ON["启用远程上报<br/>PushObserver / SnapshotTicker / InjectionTicker"]
     R -->|"report=None"| OFF["关闭上报<br/>仅本地 lifecycle / log"]
     D -.->|"url 默认值"| R
 ```
@@ -47,7 +47,7 @@ class ReportConfig:
 
 - **`frozen=True`**：构造后不可再赋值，配置对象可安全在多个运行入口之间共享
 - **`slots=True`**：不允许动态添加属性
-- **`__post_init__` 负责校验与规范化**，因此非法地址在**构造时**就会抛错，而不是等到运行期资源（`PushSpout`、`Ticker`）启动后才失败
+- **`__post_init__` 负责校验与规范化**，因此非法地址在**构造时**就会抛错，而不是等到运行期资源（`PushObserver`、`TickClock`）启动后才失败
 
 ### 校验规则
 
@@ -70,8 +70,8 @@ class ReportConfig:
 
 | `report` 取值 | 行为 |
 |---------------|------|
-| `ReportConfig(...)` 实例 | 启用远程上报：创建 `PushSpout`、`PushInlet`、`PushSnapshotHandler`、`InjectionHandler` 与 `Ticker`，按拍向 `report.url` 推送状态快照并从远端拉取注入任务 |
-| `None`（默认） | 只装配本地 `MetricsObserver` / `LifecycleSpout` / `LogSpout`，不发起任何网络请求 |
+| `ReportConfig(...)` 实例 | 启用远程上报：装配 `PushObserver`，并把 `SnapshotTicker`、`InjectionTicker` 注册进图级节拍 hub，由 `TickClock` 按 `interval` 驱动；按拍向 `report.url` 推送状态快照并从远端拉取注入任务 |
+| `None`（默认） | 只装配本地 `MetricsObserver` / `LifecycleObserver` / `LogObserver` 与时钟，不发起任何网络请求 |
 
 由于默认值就是 `None`，**不传 `report` 即关闭上报**，不存在「配置了地址就自动上报」的隐式行为。
 

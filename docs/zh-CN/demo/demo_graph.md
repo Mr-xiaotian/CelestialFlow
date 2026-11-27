@@ -1,6 +1,6 @@
 # demo/demo_graph.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -89,5 +89,4 @@ python demo/demo_graph.py
 
 - `celestialflow`（`TaskGraph`、`TaskExecutor`）
 - `demo_utils`（`extract_record`、`transform_normalize`、`transform_enrich`、`load_record`、`async_double`、`async_to_str`）
-- `python-dotenv`
-- `celestialtree`（模块级 `import`，缺失时脚本无法启动；`graph.set_ctree(...)` 默认被注释，服务端并非必需）
+- Python 标准库：`asyncio`、`typing`

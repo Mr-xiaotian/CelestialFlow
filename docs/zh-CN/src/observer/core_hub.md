@@ -1,8 +1,8 @@
 # src/celestialflow/observer/core_hub.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
-`core_hub.py` 定义了观察者**分发中心** `ObserverHub`。它本身也是 `Observer`，将收到的每个事件按注册顺序转发给已注册的观察者，并提供按类型查找观察者的 `find()`。它是节点与各下游观察者之间的广播枢纽。
+`core_hub.py` 定义了观察者**分发中心** `ObserverHub`。它本身也是 `Observer`，将收到的每个事件按注册顺序转发给已注册的观察者，提供按类型查找观察者的 `find()`，并通过 `start()` / `stop()` 统一编排下游观察者资源的启停。它是节点与各下游观察者之间的广播枢纽。
 
 ## ObserverHub
 
@@ -11,6 +11,9 @@ class ObserverHub(Observer):
     def __init__(self) -> None: ...
 
     def add_observer(self, observer: Observer) -> None: ...
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
 
     def find[O: Observer](self, observer_type: type[O]) -> O | None: ...
 
@@ -56,6 +59,33 @@ def add_observer(self, observer: Observer) -> None:
 
 - 若 `observer is self`，抛 `ConfigurationError`；
 - 若 `observer` 是 `ObserverHub`，会沿其观察者树 DFS 检查是否（直接或间接）已持有当前 hub，是则抛 `ConfigurationError`。
+
+## 生命周期
+
+hub 同时作为下游观察者资源的统一启停入口，按注册顺序编排各观察者的 `start()` / `stop()`：
+
+| 方法 | 调用顺序 | 异常行为 |
+|------|---------|---------|
+| `start()` | 按注册**正序**逐个调用 `observer.start()` | 某观察者启动失败时，按**逆序**对已启动的观察者调用 `stop()` 回滚（回滚中的异常被吞掉），随后重新抛出原异常；尚未启动的观察者不会被处理 |
+| `stop()` | 按注册**逆序**逐个调用 `observer.stop()` | 单个观察者的异常不会中断其余观察者的回收；全部处理完后，若存在异常则汇总为 `ExceptionGroup("failed to stop observers", exceptions)` 抛出 |
+
+```python
+def start(self) -> None:
+    started: list[Observer] = []
+    try:
+        for observer in self._snapshot():
+            observer.start()
+            started.append(observer)
+    except Exception:
+        for observer in reversed(started):
+            with suppress(Exception):
+                observer.stop()
+        raise
+```
+
+- hub 自身**不记录**是否已经启动，也不额外做幂等判断；重复 `start()` / `stop()` 的安全性由各观察者实现保证（`Observer.start` / `Observer.stop` 的约定要求幂等）。
+- 分发（`on_event`）与注册（`add_observer`）不受启停状态影响：未启动的观察者同样会收到事件，是否会出问题取决于其自身实现。
+- 装配入口（`assembly/core_run.py` 的 `run_local_resources` / `run_reporting_resources`）在进入上下文时调用 `observers.start()`，退出时按 `clock` → `tickers` → `observers` 的逆序回收。
 
 ## 按类型查找观察者
 
@@ -130,9 +160,9 @@ print(found is not None)  # True，find 会递归进入 graph_hub
 
 - `MetricsObserver` 被注册为写模型；
 - `LifecycleObserver` / `LogObserver`（来自 `persist` 模块）被注册，自身再驱动 `LifecycleInlet` / `LogInlet` 与 spout 完成落盘；
-- 启用上报时 `PushSnapshotHandler` / `PushInlet` 也会被注册。
+- 启用上报时 `PushObserver`（来自 `reporter`）被注册；`SnapshotTicker` / `InjectionTicker` 注册到 `TickHub`，由 `TickClock` 驱动。
 
-这些均通过 `observers.add_observer(...)` 挂入 hub，节点只向 `hub.on_event(...)` 广播，感知不到具体观察者细节。
+这些均通过 `observers.add_observer(...)` 挂入 hub，节点只向 `hub.on_event(...)` 广播，感知不到具体观察者细节。资源就绪与回收由 `hub.start()` / `hub.stop()` 统一驱动，观察者自身的文件、连接、后台线程因此在整段运行期内成对开闭。
 
 ## 注意事项
 
@@ -140,3 +170,4 @@ print(found is not None)  # True，find 会递归进入 graph_hub
 2. **异常不逃逸**：单个观察者的异常被隔离在 hub 内，不会中断同批其他观察者，也不会返回给节点执行路径。
 3. **本身也是 Observer**：`ObserverHub` 继承 `Observer`，可被注册进另一个 hub（也正因如此需要循环检测）。
 4. **`find` 的优先级**：先本层后嵌套层；同名类型的多个实例只返回第一个命中的。
+5. **启停顺序**：`start` 正序、`stop` 逆序；启动失败会逆序回滚已启动的观察者，停止阶段的异常汇总为 `ExceptionGroup`。

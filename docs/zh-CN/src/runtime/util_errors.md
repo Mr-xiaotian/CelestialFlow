@@ -1,8 +1,8 @@
 # src/celestialflow/runtime/util_errors.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
-TaskErrors 模块定义了 CelestialFlow 框架中使用的完整异常类体系。
+`runtime/util_errors.py` 定义了 CelestialFlow 框架中使用的完整异常类体系。
 
 ## 异常层级
 
@@ -204,6 +204,26 @@ class NodeNotFoundError(GraphStructureError):
     pass
 ```
 
+### InvalidStructureError
+
+无效的图结构输入（空节点列表、空网格、行长度不一致、节点数量不足等）。由 `graph/core_structure.py` 的预定义结构类在构造期抛出：
+
+| 结构 | 触发条件 |
+|------|----------|
+| `TaskChain` | `nodes` 为空 |
+| `TaskCross` | `layers` 为空或包含空层 |
+| `TaskGrid` | `grid` 为空、首行为空或各行长度不一致 |
+| `TaskLoop` | `nodes` 为空 |
+| `TaskWheel` | `ring` 为空 |
+| `TaskComplete` | `nodes` 少于 2 个 |
+
+```python
+class InvalidStructureError(GraphStructureError):
+    """无效的图结构输入（空节点列表、空网格、行长度不一致、节点数量不足等）"""
+
+    pass
+```
+
 ## 运行时异常（RuntimeStateError）
 
 ### RuntimeStateError
@@ -294,7 +314,7 @@ class UnconsumedError(CelestialFlowError):
     pass
 ```
 
-当 `TaskGraph._finish_start()` 收尾阶段遍历所有节点调用 `drain_task_queue()` 发现队列中有剩余任务时，会将其标记为 `UnconsumedError` 并通过观察者 `LifecycleInlet` / `LifecycleSpout` 持久化到按日期组织的 lifecycle sqlite 数据库。
+当 `TaskGraph._finish_start()` 收尾阶段遍历所有节点调用 `drain_task_queue()` 发现队列中有剩余任务时，会将其标记为 `UnconsumedError` 并通过观察者 `LifecycleObserver`（内部经 `LifecycleInlet` → `LifecycleSpout` 落盘）持久化到按日期组织的 lifecycle sqlite 数据库。
 
 ### TerminationMergeError
 

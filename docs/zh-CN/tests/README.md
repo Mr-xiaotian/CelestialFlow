@@ -1,6 +1,6 @@
 # tests/ 测试总览
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 说明
 
@@ -32,16 +32,16 @@
 
 | 文档 | 说明 |
 |------|------|
-| `assembly/test_run.md` | `run_graph_resources` / `run_node_resources` 的资源装配、观察者启停与 `db_path` 产出 |
+| `assembly/test_run.md` | `run_reporting_resources` / `run_local_resources` 的资源装配、观察者与 ticker 启停顺序 |
 | `benchmark/test_benchmark.md` / `test_clone.md` | `benchmark_graph` / `benchmark_executor` 基准测试与 clone 工具测试 |
 | `funnel/test_inlet.md` / `test_spout.md` | `BaseInlet.send` / `BaseSpout` 启停与幂等性相关测试 |
 | `graph/test_graph.md` 等 | `TaskGraph`、任务注入、拓扑分析与结构导出相关测试 |
 | `node/test_dispatch.md` 等 | `TaskDispatch` 重试/终止合并、`TaskExecutor` / `TaskSplitter` / `TaskRouter` 相关测试 |
-| `observer/test_observer.md` / `test_metrics.md` | `Event` 基类、`on_event` 统一入口、`ObserverHub.find` 与指标观察者相关测试 |
+| `observer/test_observer.md` / `test_metrics.md` / `test_hub_lifecycle.md` | `Event` 基类、`on_event` 统一入口、`ObserverHub.find`、指标观察者，以及观察者 hub 的 `start` / `stop` 生命周期测试 |
 | `persist/test_lifecycle.md` 等 | 生命周期记录（dataclass）、日志、渲染与 sqlite 工具相关测试 |
 | `reporter/test_inject.md` 等 | 远程注入、推送与状态快照相关测试 |
 | `runtime/test_envelope.md` 等 | 队列、信封、异常、日志级别、类型等基础运行时测试 |
-| `ticker/test_ticker.md` 等 | 节拍器循环、处理器相位与 hub 扇出相关测试 |
+| `ticker/test_ticker.md` 等 | `TickClock` 时间源、`Ticker` 周期过滤、`TickHub` 扇出/嵌套与启停生命周期测试 |
 
 ## 如何使用
 

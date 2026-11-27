@@ -1,10 +1,10 @@
 # tests/node/test_nodes.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
-验证 `celestialflow.node.core_nodes` 中三个具体节点类 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 的执行、拆分、路由与跳过行为，覆盖串行 / 线程 / 异步三种执行模式、从 sqlite 持久化回放、节点初始化约束、`skip_func` 语义、路由未知目标报错以及绑定在多模式下保持稳定。
+验证 `celestialflow.node.core_nodes` 中三个具体节点类 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 的执行、拆分、路由与跳过行为，覆盖串行 / 线程 / 异步三种执行模式、从 sqlite 持久化回放、节点初始化约束、`skip_func` 语义、路由未知目标报错以及绑定在多模式下保持稳定；同时验证节点脱离任务图独立运行时，由节点本地时钟驱动自身 ticker hub。
 
 ## 核心测试对象
 
@@ -14,11 +14,14 @@
 | `TaskSplitter` | 被测类 | 1→N 拆分器，验证 `downstream_counts`、空可迭代、生成器、自定义拆分函数 |
 | `TaskRouter` | 被测类 | 路由器，`func` 返回 `dict[str, Y]` 映射；验证 `downstream_counts`、未知 target 失败提示、按目标分发、绑定跨模式稳定 |
 | `TaskSkip`（`skip_func` / `handle_task_skip`） | 被测行为 | 跳过判定不调用任务函数、只计 `skipped`、不消耗重试，并可被覆写；`task.skip` 事件与 `skipped` 生命周期记录的完整链路 |
-| `_insert_records` / `connect_db` / `insert_record` | 工具 | 用 `connect_db` 建连后逐条 `insert_record` 写入失败 / pending 记录（重复 `event_id` 跳过），用于回放测试 |
+| `_insert_records` / `connect_db` / `insert_record` | 工具 | 用 `connect_db` 建连后逐条 `insert_record` 写入失败 / pending 记录（重复 `input_event_id` 跳过），用于回放测试 |
 | `load_task_error_records` / `load_task_result_records` | 工具 | 读取 sqlite 中的 task-error / task-result 对，用于断言生命周期持久化结果 |
 | `lifecycle_db_of` | 工具（`conftest`） | 从节点或任务图的 hub 中查找 `LifecycleObserver` 并返回其 `db_path`，供直接查询 sqlite |
 | `build_result_dict` | 工具 | 聚合 `get_success_pairs` 与 `get_error_pairs` 为 `{task: result_or_error_str}` |
 | `_counts` | 工具 | 经 `metrics_of(node).get_node_metrics(name)` 取出 `NodeMetrics`，并映射为 `tasks_input` / `tasks_succeeded` / `tasks_failed` / `tasks_skipped` / `tasks_processed` / `tasks_pending` 六个键的字典 |
+| `_patch_fast_clock` | 工具（`monkeypatch`） | 把 `core_run` 模块中的 `TickClock` 替换为固定 0.01 秒基准周期的工厂，便于短任务内观察到多次节拍 |
+| `_RecordingTicker` | 测试用 `Ticker` 子类 | 在 `on_tick(event)` 中记录 `event.seq`，用于断言节拍确实被触发 |
+| `TestNodeTickers` | 用例类 | 覆盖节点独立运行时的 ticker hub 与本地时钟装配 |
 
 ## 关键测试场景
 
@@ -78,6 +81,23 @@
 | `test_router_dispatch_targets_receive_own_payload` | 一次路由返回多个目标时，各下游收到各自的载荷而非路由器输入 |
 | `test_router_binding_survives_mode_switch` | `connect_to` 建立的绑定切换 `execution_mode` 后仍稳定 |
 
+### `TestNodeTickers` — 独立运行时的节拍驱动（1 用例）
+
+| 用例 | 覆盖目标 |
+|------|---------|
+| `test_node_ticker_ticks_when_run_standalone` | 节点不经过任务图、直接 `node.run([1])` 时，`run_local_resources` 装配的本地 `TickClock` 应驱动节点的 `TickHub`，使注册的 `_RecordingTicker` 至少触发一次（`ticker.seqs` 非空）；同时 `node.get_tickers().find(_RecordingTicker)` 仍返回该注册实例 |
+
+```mermaid
+flowchart LR
+    Run[node.run] --> Res[run_local_resources]
+    Res --> Clock[TickClock 0.01s<br/>由 monkeypatch 注入]
+    Clock --> Hub[节点 tickers: TickHub]
+    Hub --> T[_RecordingTicker.on_tick]
+    T --> Seq[记录 event.seq]
+```
+
+> 基准周期通过 `monkeypatch.setattr(core_run, "TickClock", ...)` 替换，只影响 `run_local_resources` 内部的时钟构造；`_RecordingTicker` 未覆写 `tick_period`，默认值为 1，因此每拍都会触发并记录 `event.seq`。
+
 ## 关键数据流
 
 ```mermaid
@@ -125,7 +145,8 @@ flowchart LR
 | `TestTaskSkip` | 9 | 默认不跳过、串行/线程/异步跳过、跳过不消耗重试、`set_skip_func(None)`、签名校验、覆写 handler、`task.skip` 事件与 lifecycle 记录 |
 | `TestTaskSplitter` | 5 | 默认参数、图集成、空可迭代、生成器、自定义拆分函数 |
 | `TestTaskRouter` | 6 | 默认参数、`func` 返回映射、图集成、未知 target 报错、按载荷分发、绑定跨模式稳定 |
-| **合计** | **36** | |
+| `TestNodeTickers` | 1 | 节点独立运行时由本地时钟驱动自身 ticker hub |
+| **合计** | **37** | |
 
 ## 运行方式
 
@@ -147,6 +168,9 @@ pytest tests/node/test_nodes.py -k "TestTaskRouter" -v
 
 # 仅运行 sqlite 回放用例
 pytest tests/node/test_nodes.py -k "restore_db" -v
+
+# 仅运行节点 ticker 用例
+pytest tests/node/test_nodes.py -k "NodeTickers" -v
 ```
 
 ## 性能参考
@@ -157,13 +181,15 @@ pytest tests/node/test_nodes.py -k "restore_db" -v
 | `TestTaskSkip` | < 1.0s（含 lifecycle sqlite 写入） |
 | `TestTaskSplitter` | < 1.0s |
 | `TestTaskRouter` | < 1.0s |
+| `TestNodeTickers` | < 0.5s（任务函数 `sleep(0.1)` 保证运行期覆盖至少一次 0.01s 节拍） |
 
 ## 注意事项
 
-- `test_restore_db*` 用例通过本文件的 `_insert_records` 辅助函数写入 sqlite：它先用 `connect_db` 建立连接，再逐条调用 `insert_record`（重复 `event_id` 触发 `sqlite3.IntegrityError` 时跳过），最后统一 `commit()` 并关闭连接；记录字段 `node` 为节点名称。
+- `test_restore_db*` 用例通过本文件的 `_insert_records` 辅助函数写入 sqlite：它先用 `connect_db` 建立连接，再逐条调用 `insert_record`（重复 `input_event_id` 触发 `sqlite3.IntegrityError` 时跳过），最后统一 `commit()` 并关闭连接；记录字段 `node` 为节点名称。
 - `test_graph_run_node_reads_lifecycle_through_nested_hub` 验证图运行时 `ObserverHub` 的嵌套注入：图级 `LifecycleObserver` 经 `graph.add_observer(...)` 注册后，节点可通过 `observers.find(LifecycleObserver)` 递归找到它，从而读回成功结果。
-- `test_skip_full_chain` 通过 `executor.set_ctree(ctree)` 注入最小事件客户端，断言 `CTreeEvent.TASK_SKIP` 出现 2 次，并直接查询 `records` 表确认状态序列为 `skipped / success / skipped`。
+- `test_skip_full_chain` 通过 `executor.set_ctree(ctree)` 注入最小事件客户端，断言 `CTreeEvent.TASK_SKIP` 出现 2 次，并直接查询 `status` 表确认状态序列为 `skipped / success / skipped`。
 - `test_router_unknown_target_fails_with_hint` 通过 `load_task_error_records` 与 `get_node_metrics(...).failed / processed` 断言未知目标失败，错误 message 含 `Unknown target: <name>` 与允许目标列表，而非在 router 层抛出异常。
 - `test_router_binding_survives_mode_switch` 与 `test_connect_to_binding_survives_execution_mode_switch`（见 test_node.md）均为回归测试，覆盖绑定在多模式下保持稳定的语义。
+- `test_node_ticker_ticks_when_run_standalone` 在 `node.run(...)` 期间依赖 `run_local_resources` 创建并启动 `TickClock`，退出时按 `clock → tickers → observers` 的逆序回收；用例以 `time.sleep(0.1)` 的短任务制造足够运行窗口，并在运行结束后断言节点 `TickHub.find(...)` 仍能取回先前注册的 ticker。
 - 异步用例需 `pytest-asyncio` 插件（项目已配置 `pytest.mark.asyncio`）。
-- 相关实现位于 `src/celestialflow/node/core_nodes.py` 与 `src/celestialflow/persist/util_sqlite.py`。
+- 相关实现位于 `src/celestialflow/node/core_nodes.py`（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）、`src/celestialflow/node/core_node.py`（`skip_func` 与 `handle_task_skip`）、`src/celestialflow/node/core_dispatch.py`（调度循环中的跳过判定）与 `src/celestialflow/persist/util_sqlite.py`（回放读取辅助函数）。

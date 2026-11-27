@@ -1,6 +1,6 @@
 # src/celestialflow/__init__.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 简介
 
@@ -94,14 +94,14 @@
 
 ### ticker — 定时驱动
 
-提供基于 Ticker 的定时任务事件驱动能力。
+提供「时钟 → 分发 hub → 定时器叶子」三层节拍能力。包根导出时钟、事件、hub 与叶子基类；默认基准周期 `DEFAULT_TICK_INTERVAL` 只在 `celestialflow.ticker` 内导出。
 
 | 导出符号 | 说明 |
 |----------|------|
-| `Ticker` | 周期性触发的事件生成器 |
-| `TickEvent` | 单次 tick 产生的事件对象 |
-| `TickHandler` | 处理 TickEvent 的回调接口类型 |
-| `TickHub` | 将 tick 事件广播给一组 TickHandler 的集线器 |
+| `TickClock` | 时间源，后台线程按基准周期产生 `TickEvent` 并驱动根 ticker |
+| `TickEvent` | 单次节拍的不可变时序快照（`seq` / `fired_at` / `wall_time`） |
+| `Ticker` | 定时器叶子基类，声明 `tick_period` 并提供 `on_tick()` 等回调 |
+| `TickHub` | 节拍分发中心，本身也是 `Ticker`，可按 `tick_period` 过滤并嵌套 |
 
 ---
 
@@ -123,8 +123,8 @@
 
 | 子包 | 常用符号 | 导入方式 | 说明 |
 |------|----------|----------|------|
-| `assembly` | `run_graph_resources` / `run_node_resources` | `from celestialflow.assembly import ...` | 运行期资源装配上下文，通常由 `TaskGraph.run()` / `TaskExecutor.run()` 内部调用 |
-| `reporter` | `PushInlet` / `PushSpout` / `NullPushSpout` / `PushSnapshotHandler` / `InjectionHandler` / `InjectionTarget` | `from celestialflow.reporter import ...` | 远程上报、状态快照与任务注入 |
+| `assembly` | `run_reporting_resources` / `run_local_resources` | `from celestialflow.assembly import ...` | 运行期资源装配上下文，通常由 `TaskGraph.run()` / `TaskExecutor.run()` 内部调用 |
+| `reporter` | `PushObserver` / `PushInlet` / `PushSpout` / `NullPushSpout` / `SnapshotTicker` / `InjectionTicker` / `InjectionTarget` | `from celestialflow.reporter import ...` | 远程上报、状态快照与任务注入 |
 | `persist` | `LifecycleObserver` / `LogObserver` / `LifecycleSpout` / `LogSpout` 等 | `from celestialflow.persist import ...` | 任务生命周期与运行日志持久化 |
 | `observer` | `MetricsObserver`、`Event` 及全部事件类型 | `from celestialflow.observer import ...` | 指标观察者与事件 DTO |
 
@@ -153,8 +153,8 @@ __all__ = [
     "TaskSplitter",
     "TaskWheel",
     "TerminationSignal",
+    "TickClock",
     "TickEvent",
-    "TickHandler",
     "TickHub",
     "Ticker",
     "benchmark_executor",
@@ -304,7 +304,7 @@ graph TD
     end
 
     subgraph ticker
-        K["Ticker<br/>TickEvent<br/>TickHandler<br/>TickHub"]
+        K["TickClock<br/>TickEvent<br/>TickHub<br/>Ticker"]
     end
 
     subgraph runtime
@@ -327,5 +327,5 @@ graph TD
 
 - **包根只导出公开 API**：`__all__` 中不包含 `MetricsObserver`、`DEFAULT_REPORT_URL`、`TaskEnvelope` 等符号，它们请从对应子包导入（如 `from celestialflow.observer import MetricsObserver`）。
 - **一次性对象**：`TaskGraph` / `TaskExecutor` 的 `run()` / `run_async()` 均为一次性调用，重复执行需重建实例；这也正是 `celestialflow.benchmark` 需要克隆工具的原因。
-- **运行入口参数**：`TaskGraph.run()` / `run_async()` 签名为 `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, report=None)`；`TaskExecutor.run()` / `run_async()` 只有 `if_put_signal` 与 `log_level`，不支持 `report`。
+- **运行入口参数**：`TaskGraph.run()` / `run_async()` 签名为 `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL, report=None)`；`TaskExecutor.run()` / `run_async()` 签名为 `(task_source, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL)`，不支持 `report`。
 - **没有内置状态快照方法**：`TaskGraph` 不提供 `get_status_snapshot()`；运行期统计请通过 `add_observer()` 注册 `MetricsObserver`，结构信息用 `get_nodes()` / `get_edges()` / `get_node_meta()` 获取。

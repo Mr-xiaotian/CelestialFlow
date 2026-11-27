@@ -1,10 +1,10 @@
 # tests/observer/test_observer.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
-验证 `celestialflow.observer` 中统一事件模型（`Event` 基类 + `Observer.on_event(event)`）、观察者分发中心 `ObserverHub`（含 `find()` 查找）、内置 `PrintObserver` 与运行节点 / 任务图（`TaskExecutor` / `TaskGraph` / `TaskChain`）之间的契约：确保任务执行生命周期中的各类事件都能正确送达观察者，hub 能隔离单个观察者的异常，图级观察者能收到全部节点事件与图启动 / 结束事件。
+验证 `celestialflow.observer` 中统一事件模型（`Event` 基类 + `Observer.on_event(event)`）、观察者分发中心 `ObserverHub`（含 `find()` 查找）、内置 `PrintObserver` 与运行节点 / 任务图（`TaskExecutor` / `TaskGraph` / `TaskChain`）之间的契约：确保任务执行生命周期中的各类事件都能正确送达观察者，hub 能隔离单个观察者的异常，图级观察者能收到全部节点事件与图启动 / 结束事件。测试同时校验 `TaskInputEvent.parent_ids` 的血缘语义：外部注入为空元组，上游投递则指向上游成功事件 ID。
 
 ## 核心测试对象
 
@@ -33,14 +33,14 @@
 
 | 用例 | 覆盖目标 |
 |------|---------|
-| `test_observer_receives_full_lifecycle` | 串行执行 3 个任务：1 个 `NodeStartEvent`、3 个 `TaskInputEvent`、3 个 `TaskSuccessEvent`、1 个 `NodeEndEvent`；外部输入 `from_node is None`；`NodeEndEvent` 是最后收到的事件 |
+| `test_observer_receives_full_lifecycle` | 串行执行 3 个任务：1 个 `NodeStartEvent`、3 个 `TaskInputEvent`、3 个 `TaskSuccessEvent`、1 个 `NodeEndEvent`；外部输入 `from_node is None` 且 `parent_ids == ()`；`NodeEndEvent` 是最后收到的事件 |
 | `test_task_success_event_carries_payload_and_ids` | `TaskSuccessEvent` 携带 `task` / `result` / `node`，且 `success_id > task_id` |
 | `test_print_observer` | `PrintObserver("PrintObserverTest")` 输出 `[PrintObserverTest] start` / `finish`，`total=3` / `succeeded=2` / `failed=1` |
 | `test_observer_with_errors` | 3 个任务中 2 成功 1 失败，`TaskSuccessEvent` / `TaskFailEvent` 计数准确 |
 | `test_observer_receives_skip_callback` | `skip_func=lambda x: x == 0` 时收到 1 个 `TaskSkipEvent` |
 | `test_no_observer_works` | 未挂载观察器时执行器正常运行，`metrics_of(executor).get_node_metrics(name).succeeded == 3` |
 | `test_multiple_observers` | 两个观察器同时收到相同事件 |
-| `test_task_input_reports_upstream_source` | 任务图中上游下发的任务触发 `TaskInputEvent`，其 `node == "down"`、`from_node == "up"` |
+| `test_task_input_reports_upstream_source` | 任务图中上游下发的任务触发 `TaskInputEvent`，其 `node == "down"`、`from_node == "up"`；每条上游投递的 `parent_ids` 长度为 1，且其唯一元素正好是 `up` 节点某个 `TaskSuccessEvent.success_id`；`up` 成功事件数与上游投递数均为 2 |
 
 ### `TestExtendedObserver` — 重试与终止信号
 
@@ -107,7 +107,7 @@ sequenceDiagram
 - **统一入口**：所有事件都经 `on_event(event)` 分发，观察者用 `match` 按具体事件类型处理，不再有逐事件回调方法。
 - **事件顺序**：`NodeStartEvent` 最先、`NodeEndEvent` 最后；节点本地观察者先于图级观察者。
 - **载荷与 ID**：成功事件携带任务、结果与独立的 `task_id` / `success_id`（递增）。
-- **原因追溯**：上游投递的任务通过 `TaskInputEvent.from_node` 标识来源节点。
+- **原因追溯**：上游投递的任务通过 `TaskInputEvent.from_node` 标识来源节点，并通过 `parent_ids`（上游成功事件 ID 元组）保留事件血缘；外部直接注入时 `from_node is None` 且 `parent_ids == ()`。
 - **hub 异常隔离**：单个观察者抛异常（含 `handle_exception` 自身抛异常）不影响其余观察者，也不中断分发。
 - **查找语义**：`find()` 本层优先、按注册顺序、递归嵌套 hub、使用 `isinstance` 匹配。
 - **循环防护**：观察者 hub 拒绝形成循环引用的注册。

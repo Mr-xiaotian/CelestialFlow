@@ -1,10 +1,12 @@
 # bench/bench_graph_mode.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
-对比不同 `graph_mode`（`serial` / `thread` / `async`）和 `execution_mode`（`serial` / `thread` / `async`）组合下，复杂 DAG 的任务图执行性能。使用框架内置的 `benchmark_graph` 工具进行 3×3 矩阵式对比。
+对比不同 `graph_mode`（`serial` / `thread` / `async`）和 `execution_mode`（`serial` / `thread` / `async`）组合下，4 组 DAG 场景（`bench_graph_0` ~ `bench_graph_3`）的任务图执行性能。使用框架内置的 `benchmark_graph` 工具进行 3×3 矩阵式对比。
+
+其中 `bench_graph_3` 额外混合 `TaskSplitter` / `TaskRouter` / `TaskExecutor`，覆盖“拆分 → 路由 → 分支执行”的拓扑。
 
 ## 测试内容
 
@@ -26,11 +28,23 @@
 - **任务**：纯计算（加一、乘二），测试框架调度吞吐上限
 - **输入**：`range(10_000)` 直接注入 `NodeA`（不经 Splitter 展开）
 
+### `bench_graph_3`
+- **结构**：4 节点 DAG，`NodeA`（`TaskSplitter`）→ `NodeB`（`TaskRouter`）→ `NodeEven` / `NodeOdd`（均为 `TaskExecutor`）
+- **任务**：
+  - `split_pair(x)` 把单个整数拆成 `[x, x + 1]`
+  - `route_by_parity(x)` 按奇偶返回 `{"NodeEven": x}` 或 `{"NodeOdd": x}`
+  - `NodeEven` 执行 `add_one`，`NodeOdd` 执行 `multiply_two`
+- **输入**：`range(5_000)` 注入 `NodeA`；经 Splitter 展开后下游总共约 10,000 条任务，且每条只会命中一个分支
+- **执行模式**：同步图四个节点均使用默认 `execution_mode="serial"`；异步图四个节点均显式 `execution_mode="async"`（函数也是 async 版本），且 `TaskGraph("bench_graph_3_async", graph_mode="async")`
+- **观察者/上报**：未启用
+- 该场景是唯一使用 `TaskSplitter` / `TaskRouter` 的场景，主要衡量“拆分开销 + 路由分发 + 分支执行”的框架成本
+
 ## 关键配置
 
 - `benchmark_graph` 内部会遍历 `graph_mode`（`serial` / `thread` / `async`）和 `execution_mode`（`serial` / `thread` / `async`）的组合，共 **9 种组合**
-- 同步节点模板通过 `graph` 传入，异步节点模板通过 `async_graph` 传入；`benchmark_graph` 会按列选择合适的模板
-- 当组合为 `serial/thread + async` 时，基准函数会在后台线程中调用同步图入口，以避免与自身事件循环冲突
+- 同步节点模板通过 `sync_graph` 传入，异步节点模板通过 `async_graph` 传入；`benchmark_graph` 按 `execution_mode` 列选择模板（`async` 列用 `async_graph`，其余列用 `sync_graph`）
+- 当组合为 `serial/thread + async` 时，基准函数会通过 `asyncio.to_thread` 在后台线程中调用同步图入口，以避免与自身事件循环冲突
+- `bench_graph_3` 的同步图与异步图使用同一套拓扑，但模板节点不同：同步图模板四个节点使用 `serial` 执行模式的 sync 函数，异步图模板四个节点使用 `async` 执行模式的 async 函数（`benchmark_graph` 仍会按 `execution_mode` 列对克隆图调用 `set_node_execution_mode()`）。因此它对比的是“sync 模板”与“async 模板”在 3×3 组合下的表现，而不是同一张图内混用两种执行模式
 
 ## 可能出现的问题
 
@@ -56,6 +70,7 @@ async def main_async() -> None:
     # await bench_graph_0()
     # await bench_graph_1()
     await bench_graph_2()
+    # await bench_graph_3()
 
 if __name__ == "__main__":
     asyncio.run(main_async())
@@ -65,8 +80,10 @@ if __name__ == "__main__":
 
 ```python
 # bench_graph_2 默认输入 range(10_000)，可减小以快速验证
-# 在函数内部修改输入范围
-inputs = range(1_000)  # 改为 1000 个任务，快速验证
+# 在对应 bench_graph_* 函数内部修改 input_tasks
+input_tasks = {
+    "NodeA": range(1_000),  # 改为 1000 个任务，快速验证
+}
 ```
 
 ### 修改 Worker 数
@@ -74,8 +91,9 @@ inputs = range(1_000)  # 改为 1000 个任务，快速验证
 各场景的默认 worker 数在代码中可直接调整：
 
 ```python
-# 在 bench_graph_0 内部
-max_workers = 4   # 减少并发 Worker
+# 在 bench_graph_0 内部，直接改各 TaskExecutor 的构造参数
+node1 = TaskExecutor("NodeA", fibonacci, max_workers=4, max_retries=1)
+# 把 max_workers 调小（例如 2）可减少并发 Worker
 ```
 
 修改后运行：
@@ -222,7 +240,7 @@ python bench/bench_graph_mode.py
 - `serial + serial` 仍然是最优解，说明纯计算型小任务场景下，直接函数调用开销最低
 - `execution_mode=thread` 会引入线程池提交与同步开销，因此整体慢于 `serial`
 - `execution_mode=async` 最慢，原因仍然是协程创建与调度成本无法被 I/O 等待摊销
-- 该场景含 `TaskSplitter`，它始终固定为 `execution_mode="serial"`；因此这组数据是“以 Splitter 为串行入口的混合模式” benchmark，而不是所有节点都严格切到同一种 execution mode
+- 该轮场景含 `TaskSplitter`，且当时 `TaskSplitter` 只允许串行执行；因此这组数据是“以 Splitter 为串行入口的混合模式” benchmark，而不是所有节点都严格切到同一种 execution mode（该限制后续已解除，`bench_graph_3` 已使用 async Splitter）
 
 #### 本轮总结
 
@@ -271,7 +289,7 @@ python bench/bench_graph_mode.py
 
 - 本轮 `thread + serial`（2.96s）为最快组合，`serial + serial`（4.59s）反而偏慢；与历史多轮中 `serial+serial` 一直占优（1.10s / 2.65s）的趋势不一致，推测为系统负载或 CPU 频率波动导致，需复测确认
 - `execution_mode=async` 仍最慢（5.69–6.82s），纯计算场景的协程调度开销结论稳定
-- 该场景含 `TaskSplitter`，始终固定为 `execution_mode="serial"`，因此 `thread`/`async` 列只对下游 A/B/C 生效
+- 该轮场景含 `TaskSplitter`，且当时只允许串行执行，因此 `thread`/`async` 列只对下游 A/B/C 生效（当前 `TaskSplitter` 已支持 `thread` / `async`，见 `bench_graph_3`）
 
 #### 本轮总结
 
@@ -284,7 +302,7 @@ python bench/bench_graph_mode.py
 ### 2026/09/19 — node 重构 + bench_graph_2 去 Splitter 后重跑（Windows）
 
 > 环境：Windows，Python 3.14.3，Reporter **未启用**
-> 源码变更（本轮运行时的状态，部分 API 其后又有调整）：`stage` → `node` 重命名；busy time 改为实测（`metrics.begin_task/end_task`）代替估算；`node.snapshot` → `node.get_snapshot`（快照能力后来迁到 `reporter` 的 `PushSnapshotHandler`，节点/图不再提供该方法）；reporter 合并 structure+analysis 为 `graph_meta`
+> 源码变更（本轮运行时的状态，部分 API 其后又有调整）：`stage` → `node` 重命名；busy time 改为实测（`metrics.begin_task/end_task`）代替估算；`node.snapshot` → `node.get_snapshot`（快照能力后来迁到 `reporter`，现由 `SnapshotTicker` 周期投影、`PushObserver` 在 `GraphEndEvent` 补推终态）；reporter 合并 structure+analysis 为 `graph_meta`
 > 脚本变更：`bench_graph_2` 移除 `TaskSplitter`，改为 3 节点 DAG 直接将 `range(10_000)` 注入 `NodeA`
 
 #### `bench_graph_0` — 4 节点 DAG，CPU+I/O 混合，7 个任务
@@ -322,7 +340,7 @@ python bench/bench_graph_mode.py
 
 - 去掉 `TaskSplitter` 后全面提速：`serial` 列由上轮的 4.59/2.96/3.05s 降至 2.79/2.61/2.58s
 - 规律回归清晰：`serial` 执行（~2.6–2.8s）< `thread`（~3.1–3.3s）< `async`（~4.7–5.8s）
-- 移除 Splitter 同时消除了两件事：10,000 次展开入队的开销，以及 `TaskSplitter only accepts execution_mode='serial'` 的重复警告
+- 移除 Splitter 同时消除了两件事：10,000 次展开入队的开销，以及当时 `TaskSplitter only accepts execution_mode='serial'` 的重复警告（该限制现已解除）
 - 上轮“`thread+serial` 反超 `serial+serial`”的异常已消失，佐证其更可能是环境噪声
 - `graph_mode` 影响仍很小，瓶颈在节点内部任务调度
 
@@ -334,7 +352,17 @@ python bench/bench_graph_mode.py
 
 > 本轮环境（Windows）与 2026/08/17（macOS）数据不可直接逐列比较；与 2026/08/31（Windows）的差异主要来自源码重构与脚本去 Splitter。
 
+### `bench_graph_3` — 尚无实测数据
+
+> 该场景随 2026/11/18 的 `bench/bench_graph_mode.py` 更新引入，仓库内暂无对应实测记录。不要把它的预期指标与 `bench_graph_2`（3 节点、10,000 条输入、无 Splitter）的数据混用。
+
+解读该场景时关注以下几点：
+
+- `TaskSplitter` 把 1 条输入展开成 2 条子任务，`TaskRouter` 再把每条子任务路由到唯一分支，因此 `NodeEven` / `NodeOdd` 各承担约一半下游任务。
+- `serial` 执行列反映“拆分 → 路由 → 分支执行”全部串行的成本；`thread` / `async` 列反映分支节点以及拆分/路由节点在节点级并发下的收益。
+- 与 `bench_graph_2` 相比，本场景的纯计算量更小、节点更多、跨节点消息更多，因此矩阵的绝对耗时主要由调度与消息传递而非计算决定。
+
 ## 依赖
 
-- `celestialflow`（`TaskGraph`、`TaskExecutor`、`benchmark_graph`）
+- `celestialflow`（`TaskGraph`、`TaskExecutor`、`TaskSplitter`、`TaskRouter`、`benchmark_graph`）
 - 外部服务：无必需依赖；上报服务仅在显式传入 `ReportConfig` 时才需要

@@ -1,6 +1,6 @@
 # src/celestialflow/persist/core_log.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 `persist/core_log.py` 提供了一个线程安全的日志系统，通过生产者-消费者模式将日志统一收集、格式化和持久化到 `logs/` 目录下的文本文件。
 
@@ -168,7 +168,7 @@ class LogObserver(Observer):
 | `TaskInputEvent` | DEBUG | 记录任务进入输入队列及来源（`from_node` 为 `None` 时写作 `external`） |
 | `TaskSuccessEvent` | SUCCESS | 记录任务成功完成及结果、耗时 |
 | `TaskSkipEvent` | SUCCESS | 记录任务被跳过 |
-| `TaskRetryEvent` | WARNING | 记录任务失败但触发重试（含已重试次数） |
+| `TaskRetryEvent` | WARNING | 记录任务失败但触发重试（含已重试次数与 `retry_id`） |
 | `TaskFailEvent` | ERROR | 记录任务失败且无法重试（异常消息中的换行被替换为空格） |
 
 #### 终止信号 (Termination)
@@ -178,7 +178,7 @@ class LogObserver(Observer):
 | `TerminationInputEvent` | DEBUG | 记录终止信号输入 |
 | `TerminationMergeEvent` | TRACE | 记录终止信号合并（含父 ID 列表） |
 
-> 日志中的任务、结果均使用事件自带的 `task_repr` / `result_repr`；事件 ID 以 `[task_id->success_id*]` 形式附在末尾，便于与 ctree 事件关联。
+> 日志中的任务、结果均使用事件自带的 `task_repr` / `result_repr`。每条日志末尾附事件 ID，便于与 ctree 事件关联，形式随事件而异：输入 `[input_id*]`；成功 / 失败 / 跳过 `[task_id->result_id*]`；重试 `[task_id*->retry_id]`；终止信号输入 `[termination_id*]`；终止信号合并 `[parent_ids->termination_id*]`。
 
 ## 使用示例
 
@@ -199,7 +199,7 @@ finally:
 print(log.log_path)  # logs/flow_log(2026-11-13).log
 ```
 
-实际使用中，`LogObserver` 由 `assembly/core_run.py` 的 `run_graph_resources` / `run_node_resources` 注册到 hub 并统一启停。
+实际使用中，`LogObserver` 由 `assembly/core_run.py` 的 `run_local_resources` / `run_reporting_resources` 注册到 hub，并随 hub 的 `start()` / `stop()` 统一启停。
 
 ### 手动投递记录
 

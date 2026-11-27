@@ -1,94 +1,97 @@
 # src/celestialflow/benchmark/util_clone.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
-`benchmark/util_clone.py` 提供了克隆执行器与任务图的功能，用于性能测试和配置复用。
+`benchmark/util_clone.py` 提供**节点与任务图克隆**工具，用于基准测试和配置复用。它只支持框架内置的任务节点 `TaskExecutor` / `TaskSplitter` / `TaskRouter`，并在克隆时保留节点子类类型。
 
-> ⚠️ 本文件定义的是 benchmark 内部工具函数，**不是公共 API**。`clone_executor` / `clone_graph` 不会从 `celestialflow` 顶层包入口导出；如有需要，请直接通过 `from celestialflow.benchmark.util_clone import ...` 访问。
+> ⚠️ 本文件属于 benchmark 内部工具，**不是公共 API**；`clone_node` / `clone_graph` 不会从 `celestialflow` 顶层包入口导出。需要时直接从 `celestialflow.benchmark.util_clone` 导入。
 
 ## 设计目的
 
-在性能测试中，需要多次运行相同的任务图配置，但每次运行会修改内部状态。克隆功能可以创建完全独立的副本，避免状态污染。
+性能测试需要对同一份图配置反复运行，而 `TaskGraph` / 节点实例是一次性对象，运行会修改内部状态。克隆工具通过构造全新实例创建独立副本，避免状态污染。
 
-## 主要函数
+## 核心函数
 
-### clone_executor
-
-克隆 `TaskExecutor` 实例。
+### clone_node
 
 ```python
-def clone_executor[T, R](
-    executor: TaskExecutor[T, R],
-) -> TaskExecutor[T, R]:
-    """
-    克隆执行器。
+type CloneableTaskNode = (
+    TaskExecutor[Any, Any] | TaskSplitter[Any, Any] | TaskRouter[Any, Any]
+)
 
-    :param executor: 要克隆的执行器
-    :return: 克隆执行器
-    """
-```
+@overload
+def clone_node[T, R](node: TaskExecutor[T, R]) -> TaskExecutor[T, R]: ...
 
-复制的属性（由内部 `_get_clone_init_kwargs()` 收集后交给 `TaskExecutor(**kwargs)`）：
-- `name`: 执行器名称
-- `func`: 任务函数（仅复制引用，不深拷贝）
-- `execution_mode`: 执行模式
-- `max_workers`: 并发限制
-- `max_retries`: 最大重试次数
-- `max_info`: 日志信息最大长度
-- `retry_exceptions`: 可重试异常列表（构造后通过 `set_retry_exceptions(*executor.retry_exceptions)` 复制）
+@overload
+def clone_node[T, RItem](node: TaskSplitter[T, RItem]) -> TaskSplitter[T, RItem]: ...
 
-**未被复制的配置**（克隆体回到构造默认值）：
-- `max_queue_size`（默认 `0`，无限制）
-- `skip_func`（默认 `None`，不跳过任何任务）
-- 已注册的观察者（`add_observer()` 注册的 `Observer` / `ObserverHub`）
+@overload
+def clone_node[T, Y](node: TaskRouter[T, Y]) -> TaskRouter[T, Y]: ...
 
-### clone_graph
-
-克隆 `TaskGraph` 实例。
-
-```python
-def clone_graph(graph: TaskGraph) -> TaskGraph:
-    """
-    克隆任务图。
-
-    该工具仅用于 benchmark 场景，因此只支持由 ``TaskExecutor`` 组成的任务图，
-    并直接复用 :func:`clone_executor` 克隆所有节点。
-
-    克隆体不携带原图 / 原节点的观察者：``clone_executor`` 会创建全新实例，
-    共享带计数器的观察者会导致重复计数。
-
-    :param graph: 要克隆的任务图
-    :return: 克隆任务图
-    :raises ConfigurationError: 图中包含非 ``TaskExecutor`` 节点时抛出
-    """
+def clone_node(node: CloneableTaskNode) -> CloneableTaskNode: ...
 ```
 
 克隆流程：
-1. 从源节点（`graph.get_source_nodes()`）出发按 BFS（广度优先）遍历原图（`graph.order_graph.out_edges` 的出边顺序）收集全部节点
-2. 对每个节点做 `isinstance(node, TaskExecutor)` 检查；若遇到 `TaskSplitter` / `TaskRouter` 等特化节点，立即抛出 `ConfigurationError`
-3. 克隆每个节点并建立原节点名 → 克隆节点的映射
-4. 通过 `set_nodes()` 注册全部克隆节点，并用 `connect()` 重建节点间的连接关系
-5. 复制图配置（`name`, `graph_mode`）
-6. 复制 CelestialTree 事件客户端（通过 `clone_event_client(graph.ctree_client)` 克隆）
 
-> ⚠️ 克隆后 `node_dict` 的键顺序变为 BFS 顺序（源节点在前），不再是原图的节点注册顺序。
+1. `_get_clone_init_kwargs(node)` 收集构造参数；
+2. 依据 `isinstance` 选择具体类型（`TaskExecutor` / `TaskSplitter`，其余按 `TaskRouter`）构造新实例；
+3. 通过 `set_retry_exceptions(*node.retry_exceptions)` 复制重试异常配置；
+4. 返回独立的新节点，不复用原节点的观察者、队列与事件客户端。
 
-> ⚠️ **`clone_graph` 不保证保留所有节点类型**：仅 `TaskExecutor` 节点会被克隆为相同类型；`TaskSplitter` / `TaskRouter` 等特化节点既不会被克隆为相同子类，其拆分 / 路由行为也不会被保留。该工具是 benchmark 内部工具，仅适用于"全由 `TaskExecutor` 构成、用于基准测试"的任务图。
+复制的配置：
+
+| 配置 | 说明 |
+|------|------|
+| `name` | 节点名称 |
+| `func` | 任务函数（仅复制引用，不深拷贝） |
+| `execution_mode` | 执行模式 |
+| `max_workers` | 并发限制 |
+| `max_retries` | 最大重试次数 |
+| `max_queue_size` | 队列容量上限 |
+| `max_info` | 日志信息最大长度 |
+| `skip_func` | 任务跳过判定函数（复制引用） |
+| `retry_exceptions` | 可重试异常类型（构造后通过 `set_retry_exceptions()` 复制） |
+
+**不复制的内容**：
+
+- 已注册的观察者（`add_observer()` / `observers`）；
+- 事件客户端（由 `TaskGraph.set_nodes()` / `set_ctree()` 重新注入）；
+- 运行期队列、计数器与统计结果。
+
+> 类型签名只接受三类内置节点；运行时按 `isinstance` 分支构造，没有额外的显式类型校验。不要传入自定义节点子类。
+
+### clone_graph
+
+```python
+def clone_graph(graph: TaskGraph) -> TaskGraph: ...
+```
+
+克隆流程：
+
+1. 通过 `graph.get_nodes()` 取得**已注册的全部节点**（按注册顺序，包含非连通分量与无源环图）；
+2. 逐个从 `graph.node_dict` 取出节点并检查类型：必须是 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 之一，否则抛 `ConfigurationError`；
+3. 对每个节点调用 `clone_node()`，建立「原节点名 → 克隆节点」映射；
+4. 以 `graph.name`、`graph.graph_mode` 创建新 `TaskGraph`，用 `set_nodes()` 注册全部克隆节点；
+5. 遍历 `graph.order_graph.out_edges` 重建连接（空出边跳过），保持原图的边关系；
+6. 用 `clone_event_client(graph.ctree_client)` 设置克隆图的事件客户端。
+
+> `clone_graph` 覆盖**全部已注册节点**：非连通节点、没有源节点的环图都能完整复制。克隆图的节点顺序与 `graph.get_nodes()` 一致。
+
+> `clone_event_client()` 对 `LocalEventClient` 返回新的本地实例；对其他事件客户端实现暂时直接复用同一实例（共享）。
 
 ## 使用示例
 
-### 克隆执行器
+### 克隆单个节点
 
 ```python
-from celestialflow import TaskExecutor
-from celestialflow.benchmark.util_clone import clone_executor
+from celestialflow import TaskExecutor, TaskSplitter
+from celestialflow.benchmark.util_clone import clone_node
 
 
 def process(x: int) -> int:
     return x * 2
 
 
-# 创建原始执行器
 executor = TaskExecutor(
     "Processor",
     process,
@@ -96,137 +99,69 @@ executor = TaskExecutor(
     max_workers=10,
     max_retries=3,
 )
+cloned = clone_node(executor)
+print(type(cloned).__name__, cloned.execution_mode)  # TaskExecutor thread
+executor.run(range(10))   # 原对象与克隆对象状态独立
+cloned.run(range(10))
 
-# 克隆执行器
-cloned = clone_executor(executor)
-
-# 两个执行器独立运行
-executor.run(range(100))
-cloned.run(range(100))
+splitter = TaskSplitter("Splitter", lambda x: [x, x + 1])
+cloned_splitter = clone_node(splitter)
+print(type(cloned_splitter).__name__)  # TaskSplitter
 ```
 
-### 克隆任务图
+### 克隆任务图（含内置节点混合类型）
 
 ```python
-from celestialflow import TaskGraph, TaskExecutor
+from celestialflow import TaskExecutor, TaskGraph, TaskRouter, TaskSplitter
 from celestialflow.benchmark.util_clone import clone_graph
 
+splitter = TaskSplitter("split", lambda task: [task, task + 1])
+router = TaskRouter(
+    "route",
+    lambda task: {"even": task} if task % 2 == 0 else {"odd": task},
+)
+even = TaskExecutor("even", lambda task: task)
+odd = TaskExecutor("odd", lambda task: task)
 
-def process_a(x: int) -> int:
-    return x * 2
-
-
-def process_b(x: int) -> int:
-    return x + 1
-
-
-# 创建原始图
 graph = TaskGraph(name="CloneDemo", graph_mode="thread")
-stage_a = TaskExecutor("A", process_a)
-stage_b = TaskExecutor("B", process_b)
-graph.set_nodes(nodes=[stage_a, stage_b])
-graph.connect([stage_a], [stage_b])
+graph.set_nodes([splitter, router, even, odd])
+graph.connect([splitter], [router])
+graph.connect([router], [even, odd])
 
-# 克隆图用于测试
-cloned_graph = clone_graph(graph)
+cloned = clone_graph(graph)
 
-# 运行克隆的图
-init_tasks = {stage_a.get_name(): [1, 2, 3]}
-cloned_graph.run(init_tasks)
+print(cloned.get_nodes())  # ['split', 'route', 'even', 'odd']
+print(cloned.get_edges())
+# {'split': ['route'], 'route': ['even', 'odd'], 'even': [], 'odd': []}
+print(type(cloned.node_dict["split"]).__name__)   # TaskSplitter
+print(type(cloned.node_dict["route"]).__name__)   # TaskRouter
 ```
 
-## 综合示例
-
-以下示例展示 `clone_executor` 与 `clone_graph` 配合使用的完整场景：
+### 非连通与无源环图
 
 ```python
-import asyncio
 from celestialflow import TaskExecutor, TaskGraph
-from celestialflow.benchmark.util_clone import clone_executor, clone_graph
+from celestialflow.benchmark.util_clone import clone_graph
 
+a = TaskExecutor("A", lambda x: x)
+b = TaskExecutor("B", lambda x: x)
+c = TaskExecutor("C", lambda x: x)
 
-def square(x: int) -> int:
-    return x * x
+graph = TaskGraph("Disconnected")
+graph.set_nodes([a, b, c])
+graph.connect([a], [b])  # C 是非连通节点
 
-
-def add_one(x: int) -> int:
-    return x + 1
-
-
-async def main():
-    # 1. clone_executor ----
-    executor = TaskExecutor("Square", square, execution_mode="thread", max_workers=4)
-    cloned_exe = clone_executor(executor)
-    print(f"clone_executor: 模式={cloned_exe.execution_mode}")
-
-    # 2. clone_graph ----
-    graph = TaskGraph(name="CloneDemo", graph_mode="thread")
-    a = TaskExecutor("A", square, execution_mode="thread")
-    b = TaskExecutor("B", add_one, execution_mode="thread")
-    graph.set_nodes([a, b])
-    graph.connect([a], [b])
-
-    cloned_grp = clone_graph(graph)
-    print(f"clone_graph: 图模式={cloned_grp.graph_mode}")
-    print(
-        f"连接关系一致: {graph.order_graph.out_edges == cloned_grp.order_graph.out_edges}"
-    )
-
-    # 分别运行原始图和克隆图，状态完全独立
-    graph.run({a.get_name(): [1, 2, 3]})
-    cloned_grp.run({list(cloned_grp.node_dict.keys())[0]: [10, 20]})
-
-
-asyncio.run(main())
-```
-
-### 在基准测试中使用
-
-```python
-import asyncio
-from celestialflow import TaskGraph, TaskExecutor
-from celestialflow.benchmark.util_benchmark import benchmark_graph
-
-
-def task(x: int) -> int:
-    return x * 2
-
-
-async def async_task(x: int) -> int:
-    return x * 2
-
-
-async def main():
-    stage_a = TaskExecutor("A", task)
-    stage_b = TaskExecutor("B", task)
-    async_stage_a = TaskExecutor("A", async_task)
-    async_stage_b = TaskExecutor("B", async_task)
-
-    sync_graph = TaskGraph(name="BenchSync")
-    sync_graph.set_nodes(nodes=[stage_a, stage_b])
-    async_graph = TaskGraph(name="BenchAsync")
-    async_graph.set_nodes(nodes=[async_stage_a, async_stage_b])
-
-    # benchmark_graph 内部使用 clone_graph，返回结果字典
-    results = await benchmark_graph(
-        sync_graph=sync_graph,
-        async_graph=async_graph,
-        init_tasks_dict={stage_a.get_name(): range(100)},
-        graph_modes=["serial", "thread", "async"],
-        execution_modes=["serial", "thread", "async"],
-    )
-    print(results["table"])
-
-
-asyncio.run(main())
+cloned = clone_graph(graph)
+print(cloned.get_nodes())  # ['A', 'B', 'C']
+print(cloned.get_edges())  # {'A': ['B'], 'B': [], 'C': []}
 ```
 
 ## 注意事项
 
-1. **状态独立**: 克隆后的对象与原对象完全独立（通过构造新实例实现），修改不会互相影响
-2. **连接重建**: 克隆图时会重建节点间的连接关系，但 `node_dict` 的键顺序变为 BFS 顺序
-3. **函数引用**: 克隆只复制函数引用，不复制函数本身
-4. **配置丢失**: `clone_executor` 不复制 `max_queue_size`、`skip_func` 与已注册的观察者；`clone_graph` 复用 `clone_executor`，因此克隆图中的节点同样丢失这些配置（观察者丢失同时也避免了计数器被重复累加）
-5. **性能开销**: 克隆大型图有一定开销，但比重新构建更快
-6. **内部工具**: `clone_executor` / `clone_graph` 是 benchmark 内部工具，不在顶层包入口的 `__all__` 中，签名/语义可能随 benchmark 内部实现调整而变化
-7. **节点类型限制**: `clone_graph` 仅支持 `TaskExecutor` 节点；遇到 `TaskSplitter` / `TaskRouter` 等特化节点会抛出 `ConfigurationError`，**不**保留这些子类的类型与行为
+1. **节点类型限制**：只支持 `TaskExecutor` / `TaskSplitter` / `TaskRouter`；`clone_graph` 遇到其他节点类型会抛 `ConfigurationError`，且不会生成部分克隆结果。
+2. **保留子类类型**：`TaskSplitter` / `TaskRouter` 克隆后仍是各自类型，不会退化为 `TaskExecutor`。
+3. **覆盖全部节点**：克隆基于 `graph.get_nodes()`，非连通分量与无源环图也能完整复制。
+4. **状态独立**：克隆体是全新实例；修改克隆节点的配置不会影响原节点。
+5. **配置损失面很小**：`clone_node` 会复制 `max_queue_size` 与 `skip_func`；不复制观察者、运行期队列与运行统计。`clone_graph` 也不会携带原图的图级观察者与已注册 ticker，需要时在克隆后重新注册。
+6. **函数引用**：只复制函数 / 可调用对象引用，不深拷贝。
+7. **内部工具**：签名与语义可能随 benchmark 内部实现调整，不建议在业务代码中依赖。

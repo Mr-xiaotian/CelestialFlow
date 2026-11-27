@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_event.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 `core_event.py` 定义了观察者体系中的**全部事件类型**。它们作为 `Observer.on_event()` 的入参，描述任务 / 节点 / 任务图生命周期的各类变化。所有事件均继承统一基类 `Event`，且为 `frozen=True, slots=True` 的只读 `dataclass`。
 
@@ -45,17 +45,17 @@ classDiagram
 |------|------|----------|
 | `NodeStartEvent` | `node`、`execution_mode`、`max_workers`、`start_time` | 节点启动 |
 | `NodeEndEvent` | `node`、`execution_mode`、`max_workers`、`elapsed`、`end_time` | 节点结束 |
-| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`from_node` | 任务进入节点输入队列 |
+| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`parent_ids`、`from_node` | 任务进入节点输入队列 |
 | `TaskSuccessEvent` | `node`、`task`、`task_repr`、`result`、`result_repr`、`elapsed`、`task_id`、`success_id` | 任务成功处理 |
 | `TaskFailEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`error_id` | 任务最终失败 |
 | `TaskSkipEvent` | `node`、`task`、`task_repr`、`task_id`、`skip_id` | 任务被跳过 |
-| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`retry_times` | 任务失败但触发重试 |
+| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`retry_times`、`retry_id` | 任务失败但触发重试 |
 | `TerminationInputEvent` | `node`、`termination_id` | 终止信号进入输入队列 |
 | `TerminationMergeEvent` | `node`、`parent_ids`、`termination_id` | 多来源终止信号被合并 |
 | `GraphStartEvent` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | 任务图启动 |
 | `GraphEndEvent` | `graph`、`end_time`、`elapsed` | 任务图结束 |
 
-`TaskInputEvent.from_node` 是唯一带默认值的字段（`None`），其余字段均为必填。
+`TaskInputEvent` 的 `parent_ids`（默认 `()`）与 `from_node`（默认 `None`）是仅有的带默认值字段，其余字段均为必填。
 
 ## 字段说明
 
@@ -68,13 +68,14 @@ classDiagram
 
 - `input_id`：当前输入事件 ID。
 - `task_id`：任务输入事件 ID（与 `TaskInputEvent.input_id` 对应）。
-- `success_id` / `error_id` / `skip_id`：成功 / 错误 / 跳过事件各自的事件 ID。
+- `success_id` / `error_id` / `skip_id` / `retry_id`：成功 / 错误 / 跳过 / 重试事件各自的事件 ID。
 - `termination_id`：终止信号事件 ID。
-- `parent_ids`：参与合并的终止信号事件 ID 列表（`list[int]`）。
+- `parent_ids`：父事件 ID 列表。`TaskInputEvent.parent_ids` 为 `tuple[int, ...]`，记录该输入事件的上游事件；`TerminationMergeEvent.parent_ids` 为 `list[int]`，记录参与合并的各终止信号事件 ID。
 
-### 任务来源
+### 任务来源与事件血缘
 
 - `from_node`：上游来源节点名称；`None` 表示由外部直接注入。此字段是 `MetricsObserver` 区分外部注入与上游投递的依据，`LogObserver` 也用它决定日志中的来源文本（`"external"`）。
+- `parent_ids`（`TaskInputEvent`）：上游事件血缘。外部直接注入时为空元组；上游节点投递时由 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 填入 `(result_id,)`，即产生该任务的 result 事件 ID。`LifecycleObserver` 将其写入 SQLite 的 `event_parents` 表，与 `events` 事件账本共同还原任务事件链。
 
 ### 生命周期时间戳
 

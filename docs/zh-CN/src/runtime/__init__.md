@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/__init__.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 Runtime 模块提供了 CelestialFlow 任务运行时的核心基础设施，包括运行期配置（`ReportConfig`）、任务信封（Envelope）与队列（Queue）等组件。
 
@@ -82,7 +82,7 @@ from celestialflow.runtime import (
 
 ### 外部关联
 - **与 Graph 模块**: `TaskGraph.run()` / `run_async()` / `restore_db()` 的 `report` 参数类型即 `ReportConfig`；`TaskGraph` 使用 `TaskInQueue`/`TaskOutQueue` 作为节点间通信管道
-- **与 Assembly 模块**: `run_graph_resources()` 依据 `report` 是否为 `None` 决定是否装配远程上报资源
+- **与 Assembly 模块**: `TaskGraph._run_resources()` 依据 `report` 是否为 `None`，分别调用 `run_local_resources()`（本地）或 `run_reporting_resources()`（上报）装配运行期资源
 - **与 Node 模块**: 节点对象收发数据时使用 `TaskEnvelope`、`TaskInQueue`/`TaskOutQueue`，并通过 `util_types` 中的 `MetricsView` 读取只读指标视图
 - **与包根**: `celestialflow/__init__.py` 重新导出 `ReportConfig`（`from celestialflow import ReportConfig`）
 

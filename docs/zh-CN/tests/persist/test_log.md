@@ -1,6 +1,6 @@
 # tests/persist/test_log.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
@@ -29,7 +29,7 @@
 | `TaskSuccessEvent` | `SUCCESS` | 任务表示、结果、耗时、`[task_id->success_id*]` |
 | `TaskFailEvent` | `ERROR` | 异常类型与消息、`[task_id->error_id*]` |
 | `TaskSkipEvent` | `SUCCESS` | 任务表示、`[task_id->skip_id*]` |
-| `TaskRetryEvent` | `WARNING` | 重试次数、异常类型、`[task_id*]` |
+| `TaskRetryEvent` | `WARNING` | 重试次数、异常类型、`[task_id*->retry_id]` |
 | `TerminationInputEvent` | `DEBUG` | `[termination_id*]` |
 | `TerminationMergeEvent` | `TRACE` | `[parent_ids->termination_id*]` |
 
@@ -46,7 +46,7 @@
 ### `test_log_persistence`
 
 - 构造 `LogObserver(MetricsObserver(), log_level='INFO')`，调用 `start()` 启动后台写入线程。
-- 依次发送 `GraphStartEvent`（图名 / 模式 / 结构列表 / 节点元信息）、`TaskRetryEvent`（携带 `ValueError`）、`GraphEndEvent`、`NodeStartEvent`。
+- 依次发送 `GraphStartEvent`（图名 / 模式 / 结构列表 / 节点元信息）、`TaskRetryEvent`（携带 `ValueError` 与 `retry_id`）、`GraphEndEvent`、`NodeStartEvent`。
 - 通过 `wait_until` 轮询等待日志文件存在，且同时包含结构行 `| node |` 与任务表示 `hello world`。
 - `finally` 中 `stop()`；最终断言日志文件中同时存在 `INFO` 与 `WARNING` 级别标记。
 

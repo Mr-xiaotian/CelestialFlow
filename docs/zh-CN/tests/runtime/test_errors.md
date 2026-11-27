@@ -1,6 +1,6 @@
 # tests/runtime/test_errors.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 验证 `celestialflow.runtime.util_errors` 中的自定义异常体系，确保异常继承关系、默认消息和附加字段都符合预期。
@@ -30,7 +30,7 @@
 ## 关键场景
 - 检查异常是否继承自正确的父类（多继承链验证，如 `InvalidOptionError → ConfigurationError → CelestialFlowError`）。
 - 检查 `field`、`value`、`allowed` 等附加字段是否被保存；`allowed` 会被规范化为 `tuple`。
-- 检查默认消息格式 `"{prefix} {field}: {value}. Valid options are {allowed}."`，以及 `prefix="Bad"` 时的自定义前缀。
+- 检查 `InvalidOptionError` 的消息包含非法的 `value` 与 `allowed` 元组，以及 `prefix="Bad"` 时的自定义前缀（实现格式为 `"{prefix} {field}: {value}. Valid options are {allowed}."`，用例按片段断言而非整串匹配）。
 - 检查不同非法字段值（如 `execution_mode`、`graph_mode`、`log_level`）均通过 `InvalidOptionError` 统一处理并暴露字段信息。
 - 检查默认文案与自定义错误消息是否可读。
 

@@ -1,136 +1,96 @@
 # src/celestialflow/reporter/core_snapshot.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
-`core_snapshot.py` 负责把**图级指标快照**转换成上报载荷并交给推送通道。它是「时间驱动」与「事件驱动」的交汇点：
+`core_snapshot.py` 负责**周期性状态快照**：`SnapshotTicker` 作为节拍 ticker，按拍从 `MetricsView` 读取整图指标，经 [`util_snapshot.py`](./util_snapshot.md) 的 `to_status_snapshot()` 投影后写入快照 sink（通常是 [`PushObserver`](./core_push.md)），由后台 `PushSpout` 异步发送。
 
-- 作为 `TickHandler`，按节拍（默认每拍，基准周期 1 秒）读取整图指标并推送；
-- 作为 `Observer`，在图结束时补推一次**终态快照**。
+本模块不进行任何网络 IO，也不处理图结束时的终态快照。终态快照与会话下线都由 `PushObserver` 在 `GraphEndEvent` 中补推。
 
-本文件不进行任何网络 IO：它只做指标投影与入队，真正的 HTTP 发送由 `PushSpout` 完成。
-
-## to_status_snapshot
+## SnapshotSink
 
 ```python
-def to_status_snapshot(
-    metrics: Mapping[str, NodeMetrics],
-) -> dict[str, dict[str, Any]]: ...
+class SnapshotSink(Protocol):
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None: ...
 ```
 
-把 `{节点名: NodeMetrics}` 投影为 `{节点名: 状态字典}`。字段映射如下：
+注入目标只需暴露 `push_snapshot()`，从而让快照 ticker 与具体推送实现解耦。`PushObserver` 满足本协议。
 
-| `NodeMetrics` 字段 | 快照键 | 说明 |
-|--------------------|--------|------|
-| `start_time` | `start_time` | 节点进入运行状态的墙钟时间 |
-| `end_time` | `end_time` | 节点退出运行状态的墙钟时间 |
-| `status` | `status` | `NodeStatus`（`IntEnum`），JSON 序列化为整数 |
-| `input_total` | `tasks_input` | 输入任务总数（外部注入 + 上游） |
-| `succeeded` | `tasks_succeeded` | 成功任务数 |
-| `failed` | `tasks_failed` | 失败任务数 |
-| `skipped` | `tasks_skipped` | 跳过任务数 |
-| `processed` | `tasks_processed` | 已处理任务数 |
-| `pending` | `tasks_pending` | 待处理任务数 |
-| `upstream_counts` | `upstream_counts` | 各上游节点提供任务数 |
-| `downstream_counts` | `downstream_counts` | 发往各下游节点任务数 |
-
-> `external_input` 与 `upstream_input` 不单独进入快照，它们的信息已经汇总在 `tasks_input` 中。
-
-示例输出：
+## SnapshotTicker
 
 ```python
-{
-    "A": {
-        "start_time": 100.0,
-        "end_time": 100.1,
-        "status": 2,
-        "tasks_input": 1,
-        "tasks_succeeded": 1,
-        "tasks_failed": 0,
-        "tasks_skipped": 0,
-        "tasks_processed": 1,
-        "tasks_pending": 0,
-        "upstream_counts": {},
-        "downstream_counts": {},
-    }
-}
-```
-
-## PushSnapshotHandler
-
-```python
-class PushSnapshotHandler(TickHandler, Observer):
-    def __init__(self, metrics_view: MetricsView, inlet: PushInlet) -> None: ...
+class SnapshotTicker(Ticker):
+    def __init__(self, metrics_view: MetricsView, sink: SnapshotSink) -> None: ...
     def on_tick(self, event: TickEvent) -> None: ...
-    def on_event(self, event: Event) -> None: ...
-    def _push_snapshot(self) -> None: ...
 ```
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `metrics_view` | `MetricsView` | 指标只读视图，通常是 `MetricsObserver` 实例 |
-| `inlet` | `PushInlet` | 已绑定 `PushSpout` 的推送 inlet |
+| `metrics_view` | `MetricsView` | 指标只读视图，通常是 `MetricsObserver` |
+| `sink` | `SnapshotSink` | 快照写入目标，通常是 `PushObserver` |
 
-### 两条触发路径
+`SnapshotTicker` 继承 `Ticker` 的 `tick_period`（默认 `1`，即每拍推送一次）。实际周期由 `TickClock.interval × tick_period` 决定；可通过 `set_tick_period(n)` 在运行期降低频率。
+
+### 单拍流程
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant T as Ticker
-    participant H as PushSnapshotHandler
+    participant C as TickClock
+    participant T as SnapshotTicker
     participant V as MetricsView
-    participant I as PushInlet
-    participant S as PushSpout
+    participant S as SnapshotSink
 
-    T->>H: on_tick(TickEvent)
-    H->>V: get_graph_metrics()
-    V-->>H: {node: NodeMetrics}
-    H->>H: to_status_snapshot(...)
-    H->>I: push_snapshot(snapshot)
-    I->>S: send(PushRecord(kind="snapshot"))
-
-    Note over H: 图结束时
-    H->>H: on_event(GraphEndEvent)
-    H->>V: get_graph_metrics()
-    V-->>H: 收敛后的终态指标
-    H->>I: push_snapshot(snapshot)
-    I->>S: send(PushRecord(kind="snapshot"))
+    C->>T: on_tick(TickEvent)
+    T->>V: get_graph_metrics()
+    V-->>T: {node: NodeMetrics}
+    T->>T: to_status_snapshot(...)
+    T->>S: push_snapshot(snapshot)
+    Note over S: PushObserver 将快照包装为<br/>SnapshotRecord 并入队
 ```
 
 | 方法 | 触发条件 | 行为 |
 |------|---------|------|
-| `on_tick(event)` | 每个命中的节拍（`tick_period` 继承自 `TickHandler`，默认 1） | 调用 `_push_snapshot()` |
-| `on_event(event)` | 仅 `GraphEndEvent` | 补推一次终态快照；其余事件 `case _: pass` |
-| `_push_snapshot()` | 内部方法 | `to_status_snapshot(metrics_view.get_graph_metrics())` → `inlet.push_snapshot(...)` |
+| `on_tick(event)` | 每个命中的节拍 | `to_status_snapshot(metrics_view.get_graph_metrics())` → `sink.push_snapshot(snapshot)` |
+| `start()` / `stop()` | 由 `TickHub` 生命周期驱动 | 未覆写，使用 `Ticker` 的空实现（本 ticker 不持有资源） |
 
-### 为什么需要在图结束时补推
+> `event` 参数未使用：触发节奏完全由 `tick_period` 与时钟决定。
 
-快照只在节拍上产生，而图收尾会立即停止节拍器，因此**末拍与图结束之间**的状态变化不会被任何节拍捕获，例如：
+## 与终态快照的关系
 
-- 所有节点最终进入 `NodeStatus.STOPPED`；
-- 最后一批任务的成功 / 失败 / 跳过计数；
-- 最终 `tasks_pending` 归零。
+| 快照 | 触发源 | 负责对象 |
+|------|--------|---------|
+| 周期快照 | 节拍 | `SnapshotTicker`（本文件） |
+| 终态快照 | `GraphEndEvent` | `PushObserver.on_event()`（[`core_push.py`](./core_push.md)） |
+| 会话下线 | `GraphEndEvent` | `PushObserver.on_event()`，紧跟终态快照入队 |
 
-`GraphEndEvent` 在节点全部结束、图收尾阶段触发，此时指标已收敛为终值；在该事件上补推一次即可让服务端拿到完整终态。
-
-> 终态快照的入队顺序依赖 `assembly` 的观察者注册顺序：`PushSnapshotHandler` 注册在 `PushInlet` 之前，因此 `GraphEndEvent` 会先触发终态快照、再触发 `graph_end`（`shutdown_session`）。两者进入同一个 FIFO 队列，服务端先收到快照、后收到下线通知。
+图收尾会立即停止时钟，因此末拍与图结束之间的状态变化不会被任何节拍捕获。`PushObserver` 在 `GraphEndEvent` 上读取收敛后的终态指标并补推一次，保证服务端拿到完整终态；由于同一处理器连续入队，快照一定先于 `shutdown_session` 被发送。
 
 ## 使用示例
 
-下面的示例用真实的 `MetricsObserver` 产生指标，并用 `PushSpout` 的队列观察入队结果（不启动 spout，因此不会发网络请求）：
+下面的示例用一个记录型 sink 观察投影结果，不涉及网络：
 
 ```python
+from typing import Any
+
 from celestialflow.observer import (
-    GraphEndEvent,
     MetricsObserver,
     NodeEndEvent,
     NodeStartEvent,
     TaskInputEvent,
     TaskSuccessEvent,
 )
-from celestialflow.reporter import PushInlet, PushSnapshotHandler, PushSpout
+from celestialflow.reporter import SnapshotTicker
 from celestialflow.ticker import TickEvent
 
-# 1. 用事件填充指标写模型
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.snapshots: list[dict[str, dict[str, Any]]] = []
+
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None:
+        self.snapshots.append(snapshot)
+
+
 metrics = MetricsObserver()
 metrics.on_event(
     NodeStartEvent(node="A", execution_mode="serial", max_workers=1, start_time=100.0)
@@ -158,42 +118,36 @@ metrics.on_event(
     )
 )
 
-# 2. 组装快照处理器（此处不 start spout，仅观察队列）
-spout = PushSpout(session_id="demo", base_url="http://127.0.0.1:5005")
-inlet = PushInlet().bind_spout(spout)
-handler = PushSnapshotHandler(metrics, inlet)
+sink = RecordingSink()
+ticker = SnapshotTicker(metrics, sink)
+ticker.on_tick(TickEvent(seq=1, fired_at=0.0, wall_time=0.0))
 
-# 3. 模拟一次节拍 + 一次图结束
-tick = TickEvent(
-    seq=1,
-    interval=1.0,
-    scheduled_at=0.0,
-    fired_at=0.0,
-    wall_time=0.0,
-    drift=0.0,
-    skipped=0,
-)
-handler.on_tick(tick)
-handler.on_event(GraphEndEvent(graph="Demo", end_time=100.2, elapsed=0.2))
-
-# 4. 检查入队的两条 snapshot 记录
-for _ in range(2):
-    record = spout.get_queue().get()
-    node = record.snapshot["A"]
-    print(record.kind, node["status"], node["tasks_succeeded"], node["tasks_processed"])
+node = sink.snapshots[0]["A"]
+print(node["status"], node["tasks_succeeded"], node["tasks_processed"])
+# 2 1 1
 ```
 
-输出：
+与 `PushObserver` 组合时，快照会进入 `PushSpout` 队列：
 
-```text
-snapshot 2 1 1
-snapshot 2 1 1
+```python
+from celestialflow.observer import GraphEndEvent, MetricsObserver
+from celestialflow.reporter import PushObserver, SnapshotTicker
+from celestialflow.ticker import TickEvent
+
+metrics = MetricsObserver()
+observer = PushObserver("demo", "http://127.0.0.1:5005", metrics)
+ticker = SnapshotTicker(metrics, observer)
+
+ticker.on_tick(TickEvent(seq=1, fired_at=0.0, wall_time=0.0))
+observer.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
 ```
+
+未 `start()` 的 `PushObserver` 不会发起网络请求，记录会留在 spout 队列中，便于离线检查。
 
 ## 注意事项
 
-1. **只读视图**：处理器只调用 `MetricsView.get_graph_metrics()`，不修改指标；可以安全地与日志观察者共享同一个 `MetricsObserver`。
-2. **不做网络 IO**：`on_tick` / `on_event` 都只入队；网络失败由 `PushSpout` 的后台线程处理。
-3. **`tick_period` 可调**：默认每拍推送；若服务端压力较大，可通过 `handler.set_tick_period(n)` 降低频率（基准周期 1 秒时即每 `n` 秒一次）。
-4. **终态快照不替代节拍快照**：它只补一次最终状态，不补历史中间状态。
-5. **快照结构是普通字典**：`snapshot` 字段可直接被 `requests` 的 JSON 编码器序列化；`status` 虽然是 `NodeStatus`，但作为 `IntEnum` 会编码为整数。
+1. **只读视图**：ticker 只调用 `MetricsView.get_graph_metrics()`，不修改指标；可以安全地与日志观察者共享同一个 `MetricsObserver`。
+2. **不做网络 IO**：`on_tick` 只投影与入队；网络失败由 `PushSpout` 的后台线程处理。
+3. **`tick_period` 可调**：默认每拍推送；若服务端压力较大，可调用 `ticker.set_tick_period(n)` 降低频率。
+4. **不补终态**：图结束时的终态快照由 `PushObserver` 负责，本 ticker 只做周期快照。
+5. **投影逻辑集中在 `util_snapshot`**：修改快照字段时只需改 `to_status_snapshot()`，周期快照与终态快照会同步生效。

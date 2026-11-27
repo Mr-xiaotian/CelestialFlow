@@ -1,10 +1,10 @@
 # demo/demo_nodes.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
-演示 CelestialFlow 中结构型特殊节点的使用：`TaskSplitter`（任务拆分）和 `TaskRouter`（任务路由），以及 `BaseTaskNode` 体系下的多节点协作。展示循环依赖、批量拆分和条件分发等图结构能力。
+演示 CelestialFlow 中结构型特殊节点的使用：`TaskSplitter`（任务拆分）和 `TaskRouter`（任务路由），以及多个 `TaskExecutor` 节点之间的协作。展示循环依赖、批量拆分和条件分发等图结构能力。
 
 ## 演示场景
 
@@ -29,7 +29,9 @@ flowchart TD
 **图结构**：含环图（`Parser → GenURLs`）
 
 ### `demo_splitter_1`
-演示大数据包拆分：输入 `range(100_000)` 被包装在列表中传入 `TaskSplitter`，下游逐个接收处理，避免一次性加载过多任务到内存。该场景当前未被 `__main__` 调用，且与 `demo_splitter_0` 一样，`TaskSplitter("Splitter")` 缺少必需的 `func`，直接调用会先抛 `TypeError`。
+演示大数据包拆分：输入 `[range(5_000)]` 被包装在单个任务中传入 `TaskSplitter("Splitter", no_op)`，下游 `Process` 逐个接收处理，避免一次性加载过多任务到内存。该场景当前未被 `__main__` 调用。
+
+> 规模取 `5_000` 而非更大值，是因为每个任务都会写入 lifecycle 记录（SQLite 单条提交约 6k 条/秒），而 spout 收尾等待上限为 5 秒。
 
 ### `demo_router_0`
 演示 `TaskRouter` 根据奇偶性将任务分发到不同下游节点。
@@ -45,19 +47,17 @@ flowchart LR
 
 ## 关键配置
 
-- `demo_splitter_0` 通过 `graph.set_graph_mode("thread")` 与 `graph.set_node_execution_mode("thread")` 两条独立调用统一将各 `TaskExecutor` 节点设为 `"thread"` 模式（`max_workers=4`）；`TaskSplitter("Splitter")` 未传 `func`
-- `demo_splitter_1` 通过 `TaskChain` 间接走 `execution_mode="thread"`、`max_workers=50`（`Process` 阶段）
-- `demo_router_0` 中 `Origin` / `StageA` / `StageB` 均使用 `execution_mode="thread"`（`max_workers=4` / `2` / `2`），`Router` 为 `TaskRouter` 节点，本身不消耗 `execution_mode`
-- 各场景的 `<graph>.set_ctree(ctree_client)` 均被注释（`demo_splitter_0` 与 `demo_router_0`），`demo_splitter_1` 通过 `chain.set_ctree(ctree_client)` 启用 CelestialTree；如需接入请先额外安装 `celestialtree` 并确认对应调用未被注释
-- Redis 远端协作示例已迁移到 `demo_redis.py`
+- `demo_splitter_0`：`TaskExecutor`（`GenURLs` / `Logger` / `Downloader` / `Parser`）均设 `max_workers=4`，`TaskSplitter("Splitter", no_op)` 的拆分函数为 `no_op`；随后通过 `graph.set_graph_mode("thread")` 与 `graph.set_node_execution_mode("thread")` 统一设为 `"thread"` 模式
+- `demo_splitter_1`：`TaskSplitter("Splitter", no_op)` 负责拆分，`Process` 使用 `execution_mode="thread"`、`max_workers=50`，整体由 `TaskChain` 串联
+- `demo_router_0`：`Origin` / `StageA` / `StageB` 均使用 `execution_mode="thread"`（`max_workers=4` / `2` / `2`），`Router` 为 `TaskRouter` 节点
+- 源码没有调用 `set_ctree()`，事件默认走 `LocalEventClient`
 
 ## 可能出现的问题
 
-1. **`demo_splitter_0` 与 `demo_splitter_1` 当前都会构造失败**：源码中两处 `TaskSplitter("Splitter")` 都没有传入 `func`，而 `BaseTaskNode.__init__` 要求位置参数 `func`，因此 `python demo/demo_nodes.py` 会在建图阶段抛出 `TypeError: ... missing 1 required positional argument: 'func'`，后续的 `set_nodes(...)` 与 `run(...)` 都不会执行。为 `TaskSplitter` 补一个拆分函数（如 `lambda items: items`）后才能跑通。
-2. **长耗时**：`demo_splitter_0` 中各阶段含 4-6 秒随机 sleep，完整执行可能超过 1 分钟。
-3. **含回环，可能不自动结束**：`demo_splitter_0` 存在 `Parser → GenURLs` 回环，且 `graph.run(..., if_put_signal=False)` 不注入自动终止信号；部分 URL（如解析成功的 `url_1_1`）会不断产生新 URL 继续循环，若长时间没有新输出，建议按 **Ctrl+C** 手动终止。
-4. **无断言**：演示脚本，不验证结果正确性。
-5. **Redis 示例迁移**：原先的 `demo_redis_ack_*` 与 `demo_redis_source_0` 已迁移到 [demo_redis.md](https://github.com/Mr-xiaotian/CelestialFlow/blob/main/docs/zh-CN/demo/demo_redis.md)。
+1. **长耗时**：`demo_splitter_0` 中各阶段含 4-6 秒随机 sleep，完整执行可能超过 1 分钟。
+2. **含回环，可能不自动结束**：`demo_splitter_0` 存在 `Parser → GenURLs` 回环，且 `graph.run(..., if_put_signal=False)` 不注入自动终止信号；部分 URL 会不断产生新任务继续循环，建议按 **Ctrl+C** 手动终止。
+3. **无断言**：演示脚本，不验证结果正确性。
+4. **`demo_splitter_1` 规模受限**：`range(5_000)` 会被拆成 5000 个下游任务，每个任务都写 lifecycle 记录，耗时与磁盘 I/O 相关。
 
 ## 运行方式
 
@@ -69,49 +69,25 @@ python demo/demo_nodes.py
 # 如将 demo_splitter_0() 替换为 demo_router_0()
 ```
 
-> **注意**：当前 `__main__` 默认仅调用 `demo_splitter_0()`；`demo_splitter_1()` 与 `demo_router_0()` 均未被调用（`demo_router_0()` 在源码中被注释），需要手动在 `__main__` 中执行或取消注释才能运行。另外 `demo_splitter_0()` 与 `demo_splitter_1()` 目前都会因 `TaskSplitter` 缺少 `func` 而抛 `TypeError`（见「可能出现的问题」第 1 条）。
+> **注意**：当前 `__main__` 仅调用 `demo_splitter_0()`；`demo_splitter_1()` 未被调用，`demo_router_0()` 在源码中被注释，需要手动在 `__main__` 中执行或取消注释才能运行。
 
 ## 预期行为
 
-以下输出均为预期输出 (mock)：源码没有为这些节点注册 `PrintObserver`，因此实际只会看到框架日志，不会出现下面的逐任务打印。
+源码没有为任何节点注册 `PrintObserver`，也没有 `print` 语句，因此终端只会出现框架自身的运行日志，**不会打印逐任务明细**。
 
 ### `demo_splitter_0`（爬虫工作流）
 
-生成 URL 后经 Splitter 拆分，Downloader 和 Parser 并行处理，Parser 结果回环到 Generator：
-
-```
-[GenURLs] Generated 3 URLs
-[Splitter] Splitting 3 URLs...
-[Downloader] Downloading url_0...
-[Parser] Parsing url_0...
-[Logger] Logging: url_0
-[Downloader] Downloading url_1...
-...
-```
-
-> 含随机 sleep（4-6 秒），总执行时间可能超过 1 分钟。
+`GenURLs` 生成 URL 元组后同时送给 `Logger` 与 `Splitter`；`Splitter` 用 `no_op` 把元组拆成单个 URL，分别交给 `Downloader` 与 `Parser`；`Parser` 的结果回环到 `GenURLs`。由于含环且不注入终止信号，进程通常不会自行结束，需要 **Ctrl+C**。各 `*_sleep` 函数随机等待 4~6 秒，完整运行可能超过 1 分钟。
 
 ### `demo_router_0`（奇偶路由）
 
-Origin 只产生原始整数，Router 在内部根据奇偶性把任务分发到 StageA（偶数）或 StageB（奇数）：
-
-```
-[Origin] Input: 0 -> sleep_1(0) -> 0
-[Origin] Input: 1 -> sleep_1(1) -> 1
-[Router] router_even(0) -> StageA
-[Router] router_even(1) -> StageB
-[StageA] Received: 0
-[StageB] Received: 1
-...
-```
+`Origin` 用 `sleep_1` 原样返回 `range(20)` 的整数；`Router` 调用 `router_even`，偶数任务进入 `StageA`，奇数任务进入 `StageB`。该图为 DAG，`graph.run(...)` 使用默认 `if_put_signal=True`，处理完 20 个任务后自动结束。
 
 ### `demo_splitter_1`（大数据拆分）
 
-将 `range(100000)` 包装成列表传入 Splitter，逐个输出给下游处理，无额外输出日志。
+`[range(5_000)]` 作为单个任务进入 `Splitter`，被拆成 5000 个整数交给 `Process`（`no_op`）处理；同样没有任务级打印。
 
 ## 依赖
 
 - `celestialflow`（`TaskGraph`、`TaskExecutor`、`TaskChain`、`TaskSplitter`、`TaskRouter`）
 - `demo_utils`
-- `python-dotenv`
-- `celestialtree`（模块级 `import`，缺失时脚本无法启动；`demo_splitter_1` 会真正调用 `chain.set_ctree(ctree_client)`）

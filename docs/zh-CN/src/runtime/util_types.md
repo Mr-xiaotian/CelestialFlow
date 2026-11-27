@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/util_types.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 `util_types.py` 定义了框架中使用的基础数据类型、枚举和辅助类。
 
@@ -86,8 +86,8 @@ CelestialTree 事件名称常量，用于任务追踪和可视化。
 | `TASK_INPUT` | `"task.input"` | 任务进入系统 |
 | `TASK_SUCCESS` | `"task.success"` | 任务执行成功 |
 | `TASK_ERROR` | `"task.error"` | 任务执行失败 |
+| `TASK_RETRY` | `"task.retry"` | 任务重试 |
 | `TASK_SKIP` | `"task.skip"` | 任务被跳过 |
-| `TASK_RETRY_PREFIX` | `"task.retry."` | 重试前缀（拼接重试次数） |
 | `TERMINATION_INPUT` | `"termination.input"` | 注入终止信号 |
 | `TERMINATION_MERGE` | `"termination.merge"` | 合并终止信号 |
 
@@ -257,7 +257,8 @@ from celestialflow.runtime.util_types import CTreeEvent
 print(f"任务输入事件: {CTreeEvent.TASK_INPUT}")  # "task.input"
 print(f"任务成功事件: {CTreeEvent.TASK_SUCCESS}")  # "task.success"
 print(f"任务失败事件: {CTreeEvent.TASK_ERROR}")  # "task.error"
-print(f"重试前缀: {CTreeEvent.TASK_RETRY_PREFIX}")  # "task.retry."
+print(f"任务重试事件: {CTreeEvent.TASK_RETRY}")  # "task.retry"
+print(f"任务跳过事件: {CTreeEvent.TASK_SKIP}")  # "task.skip"
 print(f"终止注入事件: {CTreeEvent.TERMINATION_INPUT}")  # "termination.input"
 print(f"终止合并事件: {CTreeEvent.TERMINATION_MERGE}")  # "termination.merge"
 ```

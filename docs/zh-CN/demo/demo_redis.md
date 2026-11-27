@@ -1,6 +1,6 @@
 # demo/demo_redis.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -20,8 +20,8 @@ flowchart LR
     subgraph TG[TaskRedis*]
         direction LR
 
-        RSS[/RedisPushStage/]
-        RPS[/RedisPopStage/]
+        RSS[/RedisTransport/]
+        RPS[/RedisSource/]
 
         RE[(Redis)]
 
@@ -52,8 +52,8 @@ flowchart LR
 将任务推送到 Redis List。
 
 ```python
-def redis_push(task: Any) -> int:
-    """将任务推送到 Redis 中"""
+def redis_push(task: Any) -> tuple[str, int]:
+    """将任务推送到 Redis 中，返回 ``(key, task_id)`` 供下游确认。"""
     key, task_payload = task
     redis_client: redis.Redis = get_redis()
     task_id = next(_task_ids)
@@ -68,7 +68,7 @@ def redis_push(task: Any) -> int:
     return key, task_id
 ```
 
-**行为**：将 `task` 拆分为 `(key, payload)`，包装成 JSON 后 `rpush` 到 `{key}:input`。实际返回值为 `(key, task_id)`，供下游 `redis_wait` 使用。
+**行为**：将 `task` 拆分为 `(key, payload)`，包装成 JSON 后 `rpush` 到 `{key}:input`，并返回 `(key, task_id)` 供下游 `redis_wait` 使用。`task_id` 来自模块级 `itertools.count()`，仅在当前进程内递增。
 
 ### `redis_pop`
 
@@ -100,11 +100,11 @@ def redis_pop(key: str) -> Any:
 
 ```mermaid
 flowchart LR
-    subgraph TG[TaskRedis*]
+    subgraph TG[TaskGraph]
         direction LR
 
-        RPS[/RedisPushStage/]
-        RWS[/RedisWaitStage/]
+        RPS[/RedisTransport/]
+        RWS[/RedisAck/]
 
         RE[(Redis)]
         G1((GoWorker))
@@ -168,9 +168,7 @@ def redis_wait(task: tuple[str, int]) -> Any:
 | `get_redis()` | 按 `REDIS_HOST` / `REDIS_PASSWORD` 环境变量构造并返回 `redis.Redis(port=6379, db=0, decode_responses=True)`；不做客户端缓存 |
 | `_normalize_result(result)` | 归一化远端写回的 `result`：字符串/字节原样返回；单元素列表取出唯一元素；多元素列表转为元组；其他类型原样返回 |
 | `sleep_1_fibonacci` / `sleep_1_sum` / `sleep_1_download` / `sleep_1_report` | 各场景的 `Start` 节点任务：sleep 1 秒后返回 `(key, payload)` 元组，`key` 分别为 `testFibonacci` / `testSum` / `testDownload` / `testReport` |
-| `fibonacci_wrapper` / `sum_int_wrapper` / `download_to_file_wrapper` | 本地直算分支：从 `(key, payload)` 元组中取出 `payload` 后分别调用 `fibonacci` / `sum_int` / `download_to_file`（`download_to_file_wrapper` 当前只传入 `url`，与 `download_to_file(task: tuple[str, str])` 的签名不匹配，见「可能出现的问题」） |
-
-> `redis_push` 源码签名标注返回 `int`，但实际返回 `(key, task_id)` 元组，下游 `redis_wait` 依赖该元组。
+| `fibonacci_wrapper` / `sum_int_wrapper` / `download_to_file_wrapper` | 本地直算分支：从 `(key, payload)` 元组中取出 `payload` 后分别调用 `fibonacci` / `sum_int` / `download_to_file`；`download_to_file_wrapper` 会取出 `(url, file_path)` 并原样传给 `download_to_file` |
 
 ## Redis 数据格式
 
@@ -246,7 +244,7 @@ flowchart TB
 
 - `demo_redis_ack_0`：CPU 密集型斐波那契
 - `demo_redis_ack_1`：轻量求和
-- `demo_redis_ack_2`：真实下载 I/O（本地分支当前因参数形态不匹配而失败，见「可能出现的问题」第 8 条）
+- `demo_redis_ack_2`：真实下载 I/O，并把文件写入 `temp/download/`
 
 它们共用同一套模式：
 
@@ -312,14 +310,13 @@ python demo/demo_redis.py
 
 ## 可能出现的问题
 
-1. **默认入口已切换**：当前 `__main__` 默认运行 `demo_redis_source_0`，而非旧的 `demo_redis_ack_0`。
+1. **默认入口**：当前 `__main__` 默认运行 `demo_redis_source_0`；`demo_redis_ack_0/1/2` 均被注释，需要手动切换入口。
 2. **超时**：外部 Worker 未及时写回时，`redis_wait()` 会抛出 `CelestialFlowTimeoutError`。
 3. **协议不一致**：若 Worker 写回 JSON 中缺少 `status` 或 `result/error` 字段，会抛 `RemoteWorkerError`。
-4. **网络与路径依赖**：`demo_redis_ack_2` 涉及真实下载 URL 和本地路径 `X:/Download/download_py/...`，可能因环境不同失败。
+4. **网络与路径依赖**：`demo_redis_ack_2` 涉及真实下载 URL，文件写入当前工作目录下的 `temp/download/`；下载失败会被 `download_to_file` 包装为 `RuntimeError`。
 5. **无断言**：这是集成演示，不验证业务结果正确性。
 6. **本地 task_id 作用域**：`redis_push` 的 `task_id` 是当前进程内递增值，适合 demo 和单端协作，不等同于全局分布式唯一 ID。
 7. **一次性消费**：`redis_wait` 取到结果后会立刻 `HDEL`，因此同一结果默认不会被二次读取。
-8. **`download_to_file_wrapper` 参数形态不匹配**：该函数从任务元组取出 `url` 后调用 `download_to_file(url)`，而 `demo_utils.download_to_file` 的签名是 `download_to_file(task: tuple[str, str])`。字符串被当作二元组解包时会抛 `ValueError`，因此 `demo_redis_ack_2` 的本地 `Download` 分支不会真正下载文件，只有远端分支的行为取决于外部 Worker。
 
 ## 注意事项
 
@@ -333,8 +330,9 @@ python demo/demo_redis.py
 
 - `celestialflow`（`TaskGraph`、`TaskExecutor`）
 - `celestialflow.runtime.util_errors`（`CelestialFlowTimeoutError`、`RemoteWorkerError`）
-- `demo_utils`
+- `demo_utils`（`download_to_file`、`fibonacci`、`sleep_1`、`sum_int`）
 - `python-dotenv`
 - `redis`
-- `requests`（`demo_redis_ack_2` 下载用）
-- 外部服务：Redis、远端 Worker（可选）
+- `requests`（`demo_utils.download_to_file` 内部使用）
+- Python 标准库：`json`、`os`、`random`、`time`、`itertools`、`pathlib`、`typing`
+- 外部服务：Redis、远端 Worker（仅 Ack 场景需要）

@@ -1,6 +1,6 @@
 # bench/bench_persist_spout.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -54,7 +54,8 @@ flowchart LR
 - 两个 spout 分别由 `BenchLogSpout` / `BenchLifecycleSpout` 子类继承源码中的 `LogSpout` / `LifecycleSpout`，并覆写 `_before_start()` 把输出路径指向临时目录：`BenchLogSpout` 打开文本文件句柄，`BenchLifecycleSpout` 通过 `connect_db()` 建立 SQLite 连接
 - 临时目录由 `tempfile.TemporaryDirectory()` 创建（前缀 `cf_bench_log_` / `cf_bench_lifecycle_`），退出 `with` 块即自动清理
 - `LifecycleSpout` 使用当前项目实现，即“每条有效变更后直接 `commit()`”
-- 记录模型已全部改为 frozen dataclass：`build_log_records()` 生成 `LogRecord(timestamp, level, message)`，`build_lifecycle_insert_records()` 生成 `InsertRecord(event_id, ts, node, task)`；脚本直接把 dataclass 实例压入 `spout.get_queue()`，不经过观察者或 Inlet
+- 记录模型已全部改为 frozen dataclass：`build_log_records()` 生成 `LogRecord(timestamp, level, message)`，`build_lifecycle_insert_records()` 以 `InsertRecord(input_event_id=..., ts=..., node=..., task=...)` 构造记录；脚本直接把 dataclass 实例压入 `spout.get_queue()`，不经过观察者或 Inlet
+- `InsertRecord` 的 `parent_ids` 使用默认值 `()`；如需模拟带血缘的输入，可显式传入父事件 ID 元组
 
 ## 输出指标
 
@@ -146,4 +147,4 @@ python bench/bench_persist_spout.py --log-count 300000 --lifecycle-count 30000
 ## 依赖
 
 - Python 标准库（`argparse`、`tempfile`、`time`、`pathlib`）
-- 项目源码中的 `celestialflow.persist`（`core_lifecycle.LifecycleSpout`、`core_log.LogSpout`、`util_sqlite.connect_db`）
+- 项目源码中的 `celestialflow.persist`（包根导出的 `InsertRecord`、`LifecycleSpout`、`LogRecord`、`LogSpout`）与 `celestialflow.persist.util_sqlite.connect_db`

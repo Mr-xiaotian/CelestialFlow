@@ -1,6 +1,6 @@
 # demo/demo_funnel.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -105,8 +105,6 @@ Handled records: 3
 - 如果你想看它在框架内的典型落地，可参考：
   - `persist` 里的 `LogSpout` / `LogInlet`（写入 `logs/` 目录）
   - `persist` 里的 `LifecycleSpout` / `LifecycleInlet`（写入 SQLite 生命周期库）
-
-> **历史变更说明**：早期版本曾存在 `FailSpout` / `FailInlet` 与 `SuccessSpout` 等独立管道，当前源码中已不再保留这些类；成功/失败任务记录改由 `persist` 下基于 SQLite lifecycle 库的 spout 承担。
 
 ## 依赖
 

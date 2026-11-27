@@ -1,6 +1,6 @@
 # CelestialFlow 技术分享
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ---
 
@@ -11,7 +11,7 @@
 **下一代 Python 任务编排引擎**
 
 - 轻量级 · 图驱动 · 高性能 · 可观测
-- 版本 3.3.1 | Python 3.12+
+- 版本 3.3.5 | Python 3.12+
 - 支持 DAG / 环形图 / 分布式执行 / 可观测执行链路
 
 ---
@@ -43,7 +43,7 @@
 - **多维执行模型**：图级 (serial/thread/async) × 节点级 (serial/thread/async) 组合
 - **外部协作示例**：可用普通 `TaskExecutor` 对接 Redis / Go Worker 等外部系统
 - **事件溯源**：集成 CelestialTree，任务全生命周期可追踪
-- **状态上报链路**：通过 `PushInlet`/`PushSpout` 与 `celestialflow-web` 服务交换状态和控制指令
+- **状态上报链路**：通过 `PushObserver`（内部 `PushInlet` → `PushSpout`）与 `SnapshotTicker` / `InjectionTicker` 和 `celestialflow-web` 服务交换状态和控制指令
 - **零平台依赖**：`pip install celestialflow`，一行代码即可运行
 
 ---
@@ -98,7 +98,7 @@ graph TB
     end
 
     subgraph 外部服务
-        N[PushInlet / PushSpout]
+        N[PushObserver<br/>PushInlet → PushSpout]
         O[HTTP API]
     end
 
@@ -108,7 +108,7 @@ graph TB
 ```
 
 备注：
-自上而下：用户定义图结构 → 框架初始化资源和分析 → 按调度模式执行 → 运行时基础设施提供队列、指标、日志 → `PushInlet`/`PushSpout` 可选地把状态同步到外部服务。
+自上而下：用户定义图结构 → 框架初始化资源和分析 → 按调度模式执行 → 运行时基础设施提供队列、指标、日志 → `PushObserver` 与快照/注入 ticker 可选地把状态同步到外部服务。
 
 ---
 
@@ -299,14 +299,14 @@ sequenceDiagram
 
 - **CelestialTree**：层次化事件追踪系统（独立项目 `celestialtree`，需额外安装）
 - **集成点**：
-  - `TaskExecutor.set_ctree(ctree_client)` 注入外部事件客户端
+  - `TaskGraph.set_ctree(ctree_client)` / `TaskExecutor.set_ctree(ctree_client)` 注入外部事件客户端
   - 默认使用 `LocalEventClient()`，不依赖 CelestialTree 服务
   - `TaskEnvelope.id` 存储 CelestialTree 事件 ID
   - `TerminationSignal.id` / `TerminationIdPool.ids` 传播终止事件
 
 - **追踪粒度**：
   - 每个任务封装时获得唯一事件 ID
-  - Splitter 拆分 → 子事件关联父事件
+  - Splitter / Router 派生的下游任务通过 `TaskInputEvent.parent_ids` 关联输入事件
   - 终止信号合并 → 事件 ID 池聚合
   - 全链路从输入到完成可回溯
 
@@ -351,7 +351,7 @@ graph LR
 
 - **日志分级**：`TRACE(0) → DEBUG(10) → SUCCESS(20) → INFO(30) → WARNING(40) → ERROR(50) → CRITICAL(60)`
 
-- **错误持久化**：SQLite 格式，含 `node`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` 等字段
+- **错误持久化**：SQLite 采用 `status`（当前状态快照）+ `events` / `event_parents`（事件账本与血缘）三表；状态记录含 `node`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` 等字段，并以 `input_event_id` / `current_event_id` 区分输入事件与当前事件身份
 
 - **错误分析工具**：`load_task_error_records()`、`load_task_result_records()`、`load_tasks_grouped_by_node()` 按维度读取并聚合失败/成功任务
 
@@ -392,12 +392,12 @@ CelestialFlowError (基类)
 
 | 层 | 技术 | 用途 |
 |----|------|------|
-| 运行侧 | `PushInlet`/`PushSpout` | 推送图元信息、会话下线、错误、状态快照 |
+| 运行侧 | `PushObserver` / `PushInlet` / `PushSpout` | `PushObserver` 推送图元信息、会话下线、错误与终态快照；`SnapshotTicker` 周期推送状态快照；`InjectionTicker` 拉取注入 |
 | 协议 | HTTP + JSON | 通过 push / pull 接口完成双向同步 |
 | 控制侧 | 外部服务 | 返回注入任务和终止信号 |
 | 存储侧 | SQLite + 日志 | 错误记录和结构化日志仍由主仓负责持久化 |
 
-- **主仓职责**：`PushSpout` 周期推送，`InjectionHandler` 拉取注入，`PushSnapshotHandler` 快照投影
+- **主仓职责**：`PushObserver` 统一翻译事件并入队，`PushSpout` 负责 HTTP 发送，`SnapshotTicker` 提供周期快照，`InjectionTicker` 轮询任务注入
 - **外部服务职责**：消费状态数据并按需提供监控界面或控制台
 
 ---
@@ -411,8 +411,8 @@ CelestialFlowError (基类)
 - 通过 `session_id` 标识会话，服务端据此区分/下线会话
 
 **2. 错误同步**
-- 基于 `event_id` 增量推送错误记录
-- 复用本地 fallback sqlite 作为错误数据来源
+- 基于事件 ID 增量推送错误记录
+- 复用本地 lifecycle SQLite 作为错误数据来源
 
 **3. 任务注入**
 - 从远程服务拉取待注入任务与终止信号
@@ -432,7 +432,7 @@ CelestialFlowError (基类)
 | Push | `/api/shutdown_session` | 通知会话下线 |
 | Pull | `/api/pull_injection` | 待注入任务与终止信号 |
 
-- **主仓不再内建 Web 前端**：这里只定义 `PushInlet`/`PushSpout` 实际使用的同步接口
+- **主仓不再内建 Web 前端**：这里只定义 `PushObserver` / `PushInlet` / `PushSpout` 实际使用的同步接口
 - **接口设计目标**：让外部服务可以自由实现监控面板、控制台或审计系统
 
 ---
@@ -655,7 +655,7 @@ graph LR
   - Spout-Inlet 模式，只需实现 `_handle_record()` 即可自定义输出目标
 
 - **状态上报链路可替换**
-  - 只约束 `PushInlet`/`PushSpout` 的 push / pull 协议
+  - 只约束 `PushObserver` 经 `PushInlet` / `PushSpout` 使用的 push / pull 协议
   - 外部服务可独立演进，不与主仓强绑定
 
 ---

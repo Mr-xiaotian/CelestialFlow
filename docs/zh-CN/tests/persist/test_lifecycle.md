@@ -1,77 +1,94 @@
 # tests/persist/test_lifecycle.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
-验证 `celestialflow.persist.core_lifecycle` 中 `LifecycleObserver` 的生命周期持久化能力：观察者把 `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskRetryEvent` / `TaskSkipEvent` 翻译为 dataclass 记录，经 `LifecycleInlet.send()` 投递到后台 `LifecycleSpout`，最终写入 sqlite 文件；同时验证 task-error / task-result 回读、重试次数持久化与旧库自动补列。
+验证 `celestialflow.persist.core_lifecycle` 中 `LifecycleObserver` 的生命周期持久化能力：观察者把任务事件与终止事件翻译为 `LifecycleRecord`，经 `LifecycleInlet.send()` 投递到后台 `LifecycleSpout`，由 spout 同步写入 sqlite 的三张表——状态快照表 `status`、不可变事件账本 `events`、事件父边表 `event_parents`。测试同时覆盖错误 / 结果回读、重试次数、跳过与终止事件血缘。
 
 ## 核心测试对象
 
 | 类 / 对象 | 来源 | 说明 |
 |-----------|------|------|
 | `LifecycleObserver` | `celestialflow.persist.core_lifecycle` | 观察者门面：内部创建并绑定 `LifecycleSpout` 与 `LifecycleInlet`，提供 `start()` / `stop()` / `db_path`，在 `on_event(event)` 中把事件翻译为生命周期记录 |
-| `LifecycleRecord` | `celestialflow.persist.core_lifecycle` | 记录联合类型，成员为下列 5 个不可变 dataclass |
-| `InsertRecord` | `celestialflow.persist.core_lifecycle` | `TaskInputEvent` → 写入一条 `pending` 记录（`event_id` / `ts` / `node` / `task`） |
-| `PromoteSuccessRecord` | `celestialflow.persist.core_lifecycle` | 把 pending 晋升为 `success` 并写入结果（保留原 `event_id`） |
-| `PromoteFailedRecord` | `celestialflow.persist.core_lifecycle` | 把 pending 晋升为 `failed`，`event_id` 切换为失败事件的 `error_id`，并写入错误类型 / 消息 |
-| `PromoteSkippedRecord` | `celestialflow.persist.core_lifecycle` | 把 pending 晋升为 `skipped`，`event_id` 切换为跳过事件的 `skip_id` |
-| `UpdateRetryRecord` | `celestialflow.persist.core_lifecycle` | 更新 pending 记录的重试次数与最近一次错误信息，状态仍为 `pending` |
-| `LifecycleSpout` / `LifecycleInlet` | `celestialflow.persist.core_lifecycle` | 后台 sqlite 写入器与记录入口；由 `LifecycleObserver` 内部装配，测试不直接实例化 |
-| `load_task_error_records` / `load_task_result_records` | `celestialflow.persist.util_sqlite` | 按节点读取 task-error / task-result 对 |
-| `connect_db` | `celestialflow.persist.util_sqlite` | 建立连接并负责表结构升级（如为旧库补 `retry_times` 列） |
-| 事件类型 | `celestialflow.observer` | `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskRetryEvent` / `TaskSkipEvent` |
+| `LifecycleRecord` | `celestialflow.persist.core_lifecycle` | 记录联合类型，成员为下列 7 个不可变 dataclass |
+| `InsertRecord` | 同上 | `TaskInputEvent` → 写 `task.input` 事件 + `pending` 状态；携带 `parent_ids` 供父边写入 |
+| `PromoteSuccessRecord` | 同上 | 写 `task.success` 事件，并把 pending 晋升为 `success`，`current_event_id` 推进到 `success_id` |
+| `PromoteFailedRecord` | 同上 | 写 `task.error` 事件，并把 pending 晋升为 `failed`，`current_event_id` 推进到 `error_id` |
+| `UpdateRetryRecord` | 同上 | 写 `task.retry` 事件，更新 pending 的 `retry_times` / 最近错误 / `current_event_id`，状态仍为 `pending` |
+| `PromoteSkippedRecord` | 同上 | 写 `task.skip` 事件，并把 pending 晋升为 `skipped`，`current_event_id` 推进到 `skip_id` |
+| `InsertTerminationInputRecord` | 同上 | 只写 `termination.input` 事件，不触碰 `status` |
+| `InsertTerminationMergeRecord` | 同上 | 写 `termination.merge` 事件并写入多条父边，不触碰 `status` |
+| `LifecycleSpout` / `LifecycleInlet` | 同上 | 后台 sqlite 写入器与记录入口；由 `LifecycleObserver` 内部装配，测试不直接实例化 |
+| `load_event_record` / `load_event_parent_ids` | `celestialflow.persist.util_sqlite` | 按事件 ID 读取事件本身及其父事件 ID 列表 |
+| `load_task_error_records` / `load_task_result_records` | 同上 | 按节点读取 task-error / task-result 对 |
+| `connect_db` | 同上 | 建立连接并负责表结构初始化 |
+| 事件类型 | `celestialflow.observer` | `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskRetryEvent` / `TaskSkipEvent` / `TerminationInputEvent` / `TerminationMergeEvent` |
+
+## sqlite 表结构
+
+| 表 | 语义 | 关键列 |
+|----|------|--------|
+| `status` | 当前状态快照（每个输入事件一行） | `input_event_id`（唯一）、`current_event_id`（唯一）、`ts`、`node`、`status`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` |
+| `events` | 不可变事件账本 | `event_id` 主键、`event_type`、`node`、`ts` |
+| `event_parents` | 事件因果边 | `(event_id, parent_id)` 复合主键，外键级联删除 |
+
+`status` 用两个事件指针区分身份与进度：`input_event_id` 标识“哪次输入”，`current_event_id` 指向该输入当前演化到的事件（成功后为 `success_id`、失败后为 `error_id`、跳过为 `skip_id`、重试为 `retry_id`）。
 
 ## 记录映射
 
 | 事件 | 产生的记录 | 落库语义 |
 |------|-----------|---------|
-| `TaskInputEvent` | `InsertRecord(event_id=event.input_id, ts, node, task)` | 新增 `status="pending"` 行 |
-| `TaskSuccessEvent` | `PromoteSuccessRecord(event_id=event.task_id, ts, result)` | `status="success"`，保留原 `event_id`，清空错误字段，写 `result_json` |
-| `TaskFailEvent` | `PromoteFailedRecord(event_id=event.task_id, error_id=event.error_id, ts, error_type, error_message)` | `status="failed"`，`event_id` 替换为 `error_id` |
-| `TaskRetryEvent` | `UpdateRetryRecord(event_id=event.task_id, ts, retry_times, error_type, error_message)` | 仅更新 `retry_times` / 最近错误 / `ts`，状态仍为 `pending` |
-| `TaskSkipEvent` | `PromoteSkippedRecord(event_id=event.task_id, skip_id=event.skip_id, ts)` | `status="skipped"`，`event_id` 替换为 `skip_id`，清空错误字段 |
+| `TaskInputEvent` | `InsertRecord(input_event_id=input_id, ts, node, task, parent_ids)` | 写 `task.input` 事件；`status` 新增 `pending` 行，两个事件指针均为 `input_id` |
+| `TaskSuccessEvent` | `PromoteSuccessRecord(input_event_id=task_id, success_id, ts, node, result)` | 写 `task.success` 事件（父边为 `task_id`）；`status="success"`，`current_event_id=success_id`，清空错误字段，写 `result_json` |
+| `TaskFailEvent` | `PromoteFailedRecord(input_event_id=task_id, error_id, ts, node, error_type, error_message)` | 写 `task.error` 事件（父边为 `task_id`）；`status="failed"`，`current_event_id=error_id` |
+| `TaskRetryEvent` | `UpdateRetryRecord(input_event_id=task_id, retry_id, ts, node, retry_times, error_type, error_message)` | 写 `task.retry` 事件（父边为 `task_id`）；只更新 `retry_times` / 最近错误 / `current_event_id`，状态仍为 `pending` |
+| `TaskSkipEvent` | `PromoteSkippedRecord(input_event_id=task_id, skip_id, ts, node)` | 写 `task.skip` 事件（父边为 `task_id`）；`status="skipped"`，`current_event_id=skip_id`，清空错误字段 |
+| `TerminationInputEvent` | `InsertTerminationInputRecord(termination_id, ts, node)` | 只写 `termination.input` 事件 |
+| `TerminationMergeEvent` | `InsertTerminationMergeRecord(termination_id, ts, node, parent_ids)` | 写 `termination.merge` 事件及全部父边 |
 
 ## 测试覆盖矩阵
 
 | 测试类 | 用例数 | 覆盖目标 |
 |--------|--------|---------|
-| `TestLifecyclePersistence` | 5 | 完整生命周期持久化、成功结果持久化、重试次数持久化、跳过持久化、旧库补列 |
+| `TestLifecyclePersistence` | 5 | 完整生命周期（失败 / 成功）与事件血缘、成功结果持久化、重试晋升、跳过晋升、终止事件 |
 
 ## 关键测试场景
 
 ### `test_lifecycle_persistence`
 
-覆盖 `TaskInputEvent` → `TaskFailEvent` 与 `TaskInputEvent` → `TaskSuccessEvent` 两条链路（s1 / s2 两个节点）。
+覆盖 `输入 → 失败` 与 `输入 → 成功` 两条链路（s1 / s2）。
 
-- 调用 `LifecycleObserver.start()` 启动后台写入线程并创建 `.sqlite3` 文件。
-- s1：输入（`input_id=1`）写入 pending，随后失败事件（`task_id=1`、`error_id=21`）把记录晋升为 failed；最终落库 `event_id` 为 21，并绑定 `("ValueError", "oops")`。
-- s2：输入（`input_id=2`）后成功事件（`task_id=2`、`success_id=3`）晋升为 success，保留 `event_id=2` 并写入结果 `"ok2"`。
-- `finally` 中调用 `stop()`，确保事务提交、连接关闭。
-- 断言 `db_path` 存在且后缀为 `.sqlite3`；`load_task_error_records(db_path, "s1")` 返回 `[("data1", ("ValueError", "oops"))]`。
-- 直接查询 `records` 表并按 `id` 排序，验证 `event_id` 序列为 `[21, 2]`（`node` / `status` / `error_type` / `error_message` / `task_json` / `result_json` 逐字段核对），且两条记录的 `ts` 均大于 0。
+- s1：`TaskInputEvent("s1", "data1", ..., input_id=1)` 写入 `task.input` 事件与 pending 状态；随后 `TaskFailEvent(..., error_id=21)` 晋升为 failed。
+- s2：`TaskInputEvent("s2", ..., input_id=2)` + `TaskSuccessEvent(..., success_id=3)` 晋升为 success。
+- 断言 `db_path` 存在且后缀为 `.sqlite3`；`load_task_error_records(db_path, "s1") == [("data1", ("ValueError", "oops"))]`。
+- 事件账本：事件 1 为 `task.input` / `s1` 且无父边；事件 21 为 `task.error` / `s1` 且父边为 `[1]`；事件 3 为 `task.success` / `s2` 且父边为 `[2]`。
+- 状态表按 `id` 升序断言 `(input_event_id, current_event_id)` 为 `[(1, 21), (2, 3)]`，并逐字段核对 `node` / `status` / `error_type` / `error_message` / `task_json` / `result_json`；两条记录的 `ts` 均大于 0。
 
 ### `test_success_persistence`
 
-- 对 s1、s2 分别发送输入 + 成功事件（结果 100 / 200）。
-- 断言 `load_task_result_records(db_path, "s1")` 返回 `[("task1", 100)]`。
+- s1、s2 各发送输入 + 成功事件（结果 100 / 200），`success_id` 分别为 2 / 4。
+- 断言 `load_task_result_records(db_path, "s1") == [("task1", 100)]`，证明结果按节点配对读回。
 
 ### `test_retry_persistence`
 
-- s1：输入 → 两次 `TaskRetryEvent`（`retry_times` 1、2）→ 成功事件；晋升 success 时清空错误信息并保留 `retry_times == 2`。
-- s2：输入 → 两次 `TaskRetryEvent` → 失败事件；failed 记录保留最新错误信息（`ValueError` / `final boom`）且 `retry_times == 2`。
-- 断言 `records` 表中 `(event_id, status, retry_times)` 为 `[(1, "success", 2), (22, "failed", 2)]`；成功记录错误字段为空，失败记录 `result_json` 为 `null`。
+- s1：输入 1 → 两次 `TaskRetryEvent`（`retry_id` 11、12，`retry_times` 1、2）→ 成功事件 3。
+- s2：输入 2 → 两次重试（`retry_id` 13、14）→ 失败事件 22。
+- 断言所有状态事件的父边都指向所属输入事件：11/12/3 的父边为 `[1]`，13/14/22 的父边为 `[2]`。
+- 状态表 `(input_event_id, current_event_id, retry_times)` 为 `[(1, 3, 2), (2, 22, 2)]`：成功后 `current_event_id` 为 `success_id`，失败后为 `error_id`，重试次数在晋升时保留。
+- 成功行错误字段为空且 `result_json` 为 `"ok"`；失败行保留最终错误 `("ValueError", "final boom")` 且 `result_json` 为 `null`。
 
 ### `test_skip_persistence`
 
-- s1：输入（`input_id=1`）+ 跳过事件（`task_id=1`、`skip_id=31`），记录晋升为 `skipped` 且 `event_id` 切换为 31。
-- s2：输入 + 成功事件，作为对照。
-- 断言 `[(event_id, status)]` 为 `[(31, "skipped"), (2, "success")]`，跳过记录错误字段为空、`result_json` 为 `null`。
+- s1：输入 1 + `TaskSkipEvent(..., skip_id=31)`，状态晋升为 `skipped` 且 `current_event_id=31`。
+- s2：输入 2 + 成功事件 3，作为对照。
+- 断言 `(input_event_id, current_event_id, status)` 为 `[(1, 31, "skipped"), (2, 3, "success")]`；跳过行错误字段为空、`task_json` 为 `"skip_me"`、`result_json` 为 `null`。
 
-### `test_old_db_gets_retry_times_column`
+### `test_termination_events_persist_to_event_tables`
 
-- 手工创建一个不含 `retry_times` 列的 `records` 表。
-- 调用 `connect_db(db_path)` 后，通过 `PRAGMA table_info(records)` 断言 `retry_times` 列已被自动补齐。
+- 发送两条 `TerminationInputEvent`（`termination_id` 41、42）和一条 `TerminationMergeEvent(parent_ids=[41, 42], termination_id=50)`。
+- 断言事件 41 的类型为 `termination.input` 且父边为空；事件 50 的类型为 `termination.merge` 且父边为 `[41, 42]`。
+- 该用例表明终止事件只进入事件账本，不产生 `status` 行。
 
 ## 数据流
 
@@ -83,10 +100,15 @@ flowchart LR
     O -->|PromoteFailedRecord| I
     O -->|UpdateRetryRecord| I
     O -->|PromoteSkippedRecord| I
+    O -->|InsertTermination*Record| I
     I -->|队列| S[LifecycleSpout 后台线程]
-    S --> D[(sqlite records 表)]
-    D --> A[load_task_error_records]
-    D --> B[load_task_result_records]
+    S --> T[(status 当前状态)]
+    S --> V[(events 事件账本)]
+    S --> P[(event_parents 事件血缘)]
+    T --> A[load_task_error_records]
+    T --> B[load_task_result_records]
+    V --> C[load_event_record]
+    P --> D[load_event_parent_ids]
 ```
 
 ## 运行方式
@@ -100,12 +122,14 @@ pytest tests/persist/test_lifecycle.py -k "lifecycle" -v
 pytest tests/persist/test_lifecycle.py -k "success" -v
 pytest tests/persist/test_lifecycle.py -k "retry" -v
 pytest tests/persist/test_lifecycle.py -k "skip" -v
+pytest tests/persist/test_lifecycle.py -k "termination" -v
 ```
 
 ## 注意事项
 
-- 测试通过 `monkeypatch.chdir(tmp_path)` 把工作目录切到临时目录，sqlite 文件写入临时目录下的 `lifecycles/<日期>/`，测试结束后自动清理。
+- 测试通过 `monkeypatch.chdir(tmp_path)` 把工作目录切到临时目录，sqlite 文件写入临时目录下的 `lifecycles/<日期>/flow_lifecycle(<时间>).sqlite3`，测试结束后自动清理。
 - 每个用例都显式 `start()` / `stop()` 观察者；`stop()` 会提交剩余事务并关闭 sqlite 连接。
-- 失败 / 跳过记录的落库 `event_id` 会被替换为最终状态事件携带的事件 ID（`error_id` / `skip_id`），保持后续错误查询 / 推送语义一致。
+- 失败 / 跳过 / 成功只推进 `current_event_id`，`input_event_id` 始终保持为任务输入事件 ID；这使同一任务的多次演化可以共享一个状态行，同时事件账本保留完整血缘。
+- 重试事件会新增 `task.retry` 事件并把 `current_event_id` 推进到 `retry_id`，但状态仍为 `pending`，后续成功 / 失败再继续推进指针。
 - `LifecycleInlet` / `LifecycleSpout` 由 `LifecycleObserver` 在内部成对创建，测试不直接碰队列，入队统一走 `LifecycleInlet.send(record)`。
-- 相关实现在 `src/celestialflow/persist/core_lifecycle.py`。
+- 相关实现在 `src/celestialflow/persist/core_lifecycle.py` 与 `src/celestialflow/persist/util_sqlite.py`。

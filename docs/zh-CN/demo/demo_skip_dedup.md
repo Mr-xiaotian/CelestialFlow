@@ -1,6 +1,6 @@
 # demo/demo_skip_dedup.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ## 关键实现
 
-- **`_metrics_of(target)`**：从运行对象的 `ObserverHub`（`target.observers._snapshot()`）中查找 `MetricsObserver` 并返回；图 / 节点自身不再持有 `metrics` 字段。若未找到则抛出 `RuntimeError`。
+- **`_metrics_of(target)`**：调用 `target.observers.find(MetricsObserver)`，从观察者 hub 中查找 `MetricsObserver` 并返回；图 / 节点自身不持有 `metrics` 字段。若未找到则抛出 `RuntimeError`。
 - **`split_with_duplicates(n)`**：把一个任务拆成 `[{"id": n, "part": "x"}, {"id": n, "part": "y"}, {"id": n + 1, "part": "x"}]`，故意制造重复 `id`。
 - **`record_part(task)`**：把子任务格式化为 `f"#{task['id']}:{task['part']}"`。
 

@@ -1,6 +1,6 @@
 # demo/demo_ctree.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 目标
 
@@ -36,8 +36,10 @@ graph.set_ctree(client)  # 替代默认的 LocalEventClient
 
 ```python
 from celestialflow import TaskExecutor
+from celestialtree import Client as CelestialTreeClient
 
-executor = TaskExecutor("StandaloneSquare", square, execution_mode="thread")
+client = CelestialTreeClient(host="127.0.0.1", http_port=7777, grpc_port=7778)
+executor = TaskExecutor("StandaloneSquare", lambda x: x * x, execution_mode="thread")
 executor.set_ctree(client)
 ```
 

@@ -1,6 +1,6 @@
 # src/celestialflow/node/core_dispatch.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 `core_dispatch.py` 定义了 `TaskDispatch[T, R, Y]`，即 `BaseTaskNode` 持有的"任务调度器"组件。它从节点对象的输入队列中拉取 `TaskEnvelope` / 终止信号，按 `execution_mode` 串行 / 线程 / 异步地调用节点回调，并负责合并终止信号、初始化 / 释放线程池，以及把 worker 最外层捕获到的异常交回宿主 `handle_task_fail` 统一处理。
 
@@ -214,5 +214,5 @@ classDiagram
 2. **终止信号路径**：单条 `TerminationSignal` 在 `TaskInQueue` 中会与其他来源合并为 `TerminationIdPool`；调度器在收到池子时统一 emit `TERMINATION_MERGE`，并通过 `observers.on_event(TerminationMergeEvent(...))` 广播。
 3. **线程池生命周期**：`_pool` 仅在 `dispatch_thread` 中临时存在，进入前 `_init_pool`、退出时 `_release_pool`，因此同一调度器不支持跨次 `start` 复用。
 4. **异步路径不阻塞事件循环**：`dispatch_async` 用 `asyncio.to_thread(task_queue.get)` 拉取输入，并通过 `pending` 集合的 `len` 与 `asyncio.wait(FIRST_COMPLETED)` 控制并发，实现"边收边跑"且不卡事件循环；不使用 `asyncio.Semaphore`。
-5. **worker 兜底异常回到宿主**：`_worker` / `_async_worker` 最外层 `except Exception` 调用 `task_node.handle_task_fail(task_envelope, exception)`，不再向观察者广播崩溃事件，也不再写入日志 inlet 的 `worker_crash`。
+5. **worker 兜底异常回到宿主**：`_worker` / `_async_worker` 最外层 `except Exception` 调用 `task_node.handle_task_fail(task_envelope, exception)`，由宿主统一广播失败事件并持久化错误，调度器自身不额外广播崩溃事件。
 6. **支持跳过判定**：`_worker` / `_async_worker` 在执行前先判断 `skip_func`，命中则调用 `handle_task_skip` 并直接返回。

@@ -1,6 +1,6 @@
 # src/celestialflow/node/__init__.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
@@ -91,12 +91,14 @@ router = TaskRouter("LengthRouter", route_by_length)
 
 ## 与其它模块的关联
 
-- **`core_node`**: 定义基类 `BaseTaskNode` 与内部调度器 `TaskDispatch`，是所有节点的运行时骨架。
+- **`core_node`**: 定义基类 `BaseTaskNode`，是所有节点的运行时骨架；内部调度器 `TaskDispatch` 位于 `core_dispatch`。
 - **`core_nodes`**: 提供三个公共节点类。
+- **`core_dispatch`**: 定义 `TaskDispatch`，按 `execution_mode` 串行 / 线程 / 异步消费节点的任务队列。
 - **`runtime`**: 节点依赖 `TaskEnvelope` / `TaskInQueue` / `TaskOutQueue` / `EventClient` / `TerminationSignal` / `CTreeEvent` 进行队列与事件通信。
 - **`observer`**: 节点通过 `ObserverHub` 广播事件（统一入口 `observers.on_event(event)`），`MetricsObserver` 依据事件维护计数。
 - **`persist`**: `LifecycleObserver` / `LogObserver` 作为观察者消费事件，将任务生命周期与日志落盘（内部各自持有 `LifecycleInlet` / `LifecycleSpout`、`LogInlet` / `LogSpout`）。
-- **`assembly`**: 单节点独立运行时由 `run_node_resources` 装配 `MetricsObserver` / `LifecycleObserver` / `LogObserver` 并统一启停。
+- **`assembly`**: 单节点独立运行时由 `run_local_resources` 装配 `MetricsObserver` / `LifecycleObserver` / `LogObserver`，并连同时钟驱动节点的 `tickers` hub。
+- **`ticker`**: 节点持有 `TickHub`（`add_ticker` / `get_tickers`）；独立运行时由装配层用 `TickClock` 驱动，参与图调度时被图级 hub 收纳。
 
 ## 注意事项
 

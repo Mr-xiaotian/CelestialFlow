@@ -1,199 +1,178 @@
 # src/celestialflow/ticker/core_ticker.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
-`core_ticker.py` 定义 `Ticker`：基于时间驱动的节拍器。它在独立守护线程中以 `time.monotonic()` 为基准锚定计划触发时刻，每拍构造 `TickEvent` 并交给根处理器（通常是 `TickHub`）。
+`core_ticker.py` 定义 `Ticker`：节拍树的**定时器叶子**，以及模块级校验函数 `ensure_tick_period()`。
+
+`Ticker` 本身不产生节拍，也不持有线程。时间由 [`core_clock.py`](./core_clock.md) 中的 `TickClock` 产生，经 [`core_hub.py`](./core_hub.md) 中的 `TickHub` 逐层分发。`Ticker` 只声明两件事：
+
+1. **每隔多少拍关心一次**（`tick_period`）；
+2. **收到节拍时做什么**（`on_tick()`）。
 
 ## Ticker
 
 ```python
 class Ticker:
-    def __init__(
-        self,
-        interval: float,
-        handler: TickHandler,
-        *,
-        name: str = "ticker",
-    ) -> None: ...
+    tick_period: int = 1
 
+    def should_tick(self, event: TickEvent) -> bool: ...
+    def set_tick_period(self, tick_period: int) -> None: ...
+    def on_tick(self, event: TickEvent) -> None: ...
     def start(self) -> None: ...
     def stop(self) -> None: ...
-    def is_running(self) -> bool: ...
-    def get_interval(self) -> float: ...
-    def set_interval(self, interval: float) -> None: ...
+    def handle_exception(self, exception: Exception) -> None: ...
 ```
 
-| 参数 | 说明 |
+| 成员 | 说明 |
 |------|------|
-| `interval` | 基准周期（秒），必须为正数 |
-| `handler` | 根处理器，通常为 `TickHub` |
-| `name` | 后台线程名称，默认 `"ticker"` |
+| `tick_period` | 类属性，默认 `1`（每拍触发）。`TickHub` 在分发前依据它过滤，实现方无需自行计数 |
+| `should_tick(event)` | 过滤公式：`(event.seq - 1) % self.tick_period == 0` |
+| `set_tick_period(tick_period)` | 设置新的拍数，下一拍起生效；小于 `1` 时抛 `ConfigurationError` |
+| `on_tick(event)` | 节拍回调，默认空实现；子类通常只覆写它 |
+| `start()` | 获取并启动本 ticker 持有的资源；默认空实现，必须幂等 |
+| `stop()` | 释放并关闭本 ticker 持有的资源；默认空实现，必须幂等 |
+| `handle_exception(exception)` | 节拍回调抛异常时的处理，默认 `traceback.print_exception()` 打印到标准错误 |
 
-构造时校验：
-
-- `interval <= 0` → `ConfigurationError("ticker interval must be positive, got ...")`；
-- `handler.tick_period < 1` → 由 `validate_tick_period()` 抛 `ConfigurationError`。
-
-## 生命周期
-
-```mermaid
-stateDiagram-v2
-    [*] --> Created: __init__
-    Created --> Running: start()
-    Running --> Running: start()（线程已存活，不重复创建）
-    Running --> Stopped: stop()
-    Stopped --> Running: start()
-    Stopped --> [*]
-```
-
-| 方法 | 行为 |
-|------|------|
-| `start()` | 先调用 `_before_start()`；若后台线程不存在或已死亡，则在 `Condition` 保护下重置 `_stopped=False`，创建并启动守护线程 |
-| `stop()` | 若从未启动（`_thread is None`）直接返回；否则置 `_stopped=True` 并 `notify_all()` 唤醒等待中的线程，`join(timeout=5.0)`，线程仍存活则抛 `RuntimeStateError`，最后置 `_thread=None` 并调用 `_after_stop()` |
-| `is_running()` | `_thread is not None and _thread.is_alive()` |
-| `get_interval()` | 在 `Condition` 保护下读取当前基准周期 |
-| `set_interval(interval)` | 校验正数后在 `Condition` 保护下更新周期并 `notify_all()`，下一拍起生效 |
-
-> `start()` 每次调用都会执行 `_before_start()`，即使线程已经在运行。自定义子类若在该钩子中做资源初始化，应保证幂等。
-
-## 调度算法
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Thread as 后台线程 _run
-    participant Cond as Condition
-    participant H as 根处理器
-
-    Thread->>Thread: seq = 0<br/>prev_fire = time.monotonic()
-    loop 每一拍
-        Thread->>Cond: 计算 next_deadline = prev_fire + interval<br/>wait(timeout)
-        Cond-->>Thread: 超时 / set_interval / stop 唤醒
-        alt _stopped
-            Thread-->>Thread: return，线程结束
-        end
-        Thread->>Thread: 重新读取 interval<br/>若未到点则 continue
-        Thread->>Thread: fired = monotonic()<br/>scheduled = prev_fire + interval
-        Thread->>Thread: lateness = fired - scheduled<br/>skipped = int(lateness // interval)
-        Thread->>Thread: prev_fire = scheduled + skipped * interval<br/>seq += 1
-        Thread->>H: should_tick(event)?
-        alt 命中
-            Thread->>H: on_tick(event)
-        else 未命中
-            Thread->>Thread: 跳过本次分发
-        end
-    end
-```
-
-### 关键点
-
-| 行为 | 说明 |
-|------|------|
-| **首拍延迟一个周期** | `prev_fire` 在线程启动时初始化为当前 `monotonic()`，第一次触发发生在 `interval` 秒之后 |
-| **计划时刻锚定** | 每拍的目标时刻是 `prev_fire + interval`，不是「上一拍实际结束时间 + interval」 |
-| **不追赶** | 若处理耗时导致 `lateness > 0`，`skipped = int(lateness // interval)`，`prev_fire` 直接推进到 `scheduled + skipped × interval`，不连续补发错过的拍 |
-| **不足一个周期的延迟** | `skipped=0`，只体现在 `TickEvent.drift` 中 |
-| **动态调速** | `set_interval()` 会唤醒等待；循环重新读取 `_interval` 并重新计算 deadline，下一拍起生效 |
-| **内联执行** | 根处理器在当前线程中同步执行；慢处理器会推迟后续节拍 |
-
-### 跳拍示例
+### 过滤公式
 
 ```text
-interval = 1.0
-prev_fire = 0.0
-
-计划 1.0s，实际 1.2s 触发：lateness=0.2，skipped=0
-    prev_fire = 1.0，下一拍计划 2.0s
-
-计划 2.0s，实际 4.3s 触发（处理器耗时 3.1s）：lateness=2.3，skipped=2
-    prev_fire = 2.0 + 2×1.0 = 4.0，下一拍计划 5.0s
-    —— 2.0~4.0 之间的 2 个周期被直接跳过
+命中条件：(seq - 1) % tick_period == 0
 ```
 
-## 异常隔离
+| `tick_period` | 命中的 `seq` | 实际周期（时钟 `interval = 1.0`） |
+|:-------------:|:------------:|:--------------------------------:|
+| 1 | 1, 2, 3, 4, 5, 6, … | 1 秒 |
+| 2 | 1, 3, 5, 7, 9, … | 2 秒 |
+| 3 | 1, 4, 7, 10, … | 3 秒 |
+| 5 | 1, 6, 11, 16, … | 5 秒 |
 
-`_dispatch()` 的执行顺序：
+> 第 1 拍始终命中，因此 ticker 不需要额外等待一个完整周期才开始工作；相位锚点固定为 `seq == 1`。
 
-1. `handler.should_tick(event)` 返回 `False` → 当前拍不调用处理器；
-2. 否则 `try: handler.on_tick(event)`；
-3. 捕获异常后调用 `handler.handle_exception(exception)`。
+### 运行期调速
 
-失败隔离分两层：
+`TickHub` / `TickClock` 在分发前重新读取 `tick_period`，修改无需重启时钟即可生效：
 
-| 层级 | 行为 |
+```python
+ticker.set_tick_period(5)   # 下一拍起生效
+```
+
+由于过滤仍以 `seq` 为基准，修改后相位会重新锚定到 `seq == 1`。例如从 `tick_period=3` 改为 `5`，后续命中变为 `1, 6, 11, …`，而不是从当前序号继续累加。
+
+> 也可以直接给 `tick_period` 赋值，但这样不会触发校验；若赋值为 `0`，`should_tick()` 会因取模除零抛 `ZeroDivisionError`。建议始终使用 `set_tick_period()`。
+
+### 资源生命周期
+
+`start()` / `stop()` 是**资源钩子**，不是节拍启停：
+
+- `TickHub.start()` 在启动时分按注册顺序调用子 ticker 的 `start()`；
+- `TickHub.stop()` 在停止时按注册顺序的**逆序**调用子 ticker 的 `stop()`；
+- 需要 HTTP 会话、文件句柄等资源的 ticker 应覆写这两个方法，并保证幂等；
+- `start()` 失败时应不残留半初始化状态，`TickHub` 会回滚已启动的 ticker 并重新抛出异常。
+
+### 异常处理契约
+
+| 场景 | 行为 |
 |------|------|
-| 第一层 | 处理器 `on_tick()` 抛出的异常交给它自己的 `handle_exception()` |
-| 第二层 | 若 `handle_exception()` 再抛，异常逃出 `_dispatch()`；根处理器通常是 `TickHub`，`Ticker` 会捕获并回调该 hub 的 `handle_exception()` 兜底，节拍循环继续 |
-| 终止线程 | 若根处理器不是 `TickHub` 且其 `handle_exception()` 也抛异常，异常会终止后台线程 |
+| `on_tick()` 抛异常（ticker 在 hub 内） | 由所属 `TickHub` 捕获后调用该 ticker 的 `handle_exception()` |
+| `on_tick()` 抛异常（ticker 是时钟根） | 由 `TickClock` 捕获后调用该 ticker 的 `handle_exception()` |
+| `handle_exception()` 自身再抛（ticker 在 hub 内） | 异常交给所属 hub 的 `handle_exception()` 兜底 |
+| `handle_exception()` 自身再抛（ticker 是时钟根） | `TickClock` 打印回溯并继续运行，不会终止时钟 |
+| 默认实现 | `traceback.print_exception(exception)`，不终止分发 |
 
-> `_run()` 没有对 `_dispatch()` 再包一层 `try`，所以第二层兜底完全依赖根处理器的 `handle_exception()`。
+需要收集而不是打印异常时，覆写 `handle_exception()` 即可：
+
+```python
+from celestialflow.ticker import Ticker
+
+
+class CollectingTicker(Ticker):
+    def __init__(self) -> None:
+        self.errors: list[Exception] = []
+
+    def handle_exception(self, exception: Exception) -> None:
+        self.errors.append(exception)
+```
+
+## ensure_tick_period
+
+```python
+def ensure_tick_period(tick_period: int) -> None: ...
+```
+
+校验 `tick_period >= 1`，否则抛出：
+
+```text
+ConfigurationError: tick_period must be a positive integer, got <value>
+```
+
+调用方：
+
+- `Ticker.set_tick_period()`：写入前校验；
+- `TickHub.add_ticker()`：注册子 ticker 时校验。
+
+> 该函数仅供本包内部使用，未被 `celestialflow.ticker.__init__` 再导出。自定义装配代码如确需复用，应从 `celestialflow.ticker.core_ticker` 直接导入。
 
 ## 使用示例
 
+下面的示例不启动后台线程，直接验证 `should_tick()` 与运行期调速：
+
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class RecordingTicker(Ticker):
+    tick_period = 3
+
     def __init__(self) -> None:
-        self.seqs: list[int] = []
+        self.hits: list[int] = []
 
     def on_tick(self, event: TickEvent) -> None:
-        self.seqs.append(event.seq)
+        self.hits.append(event.seq)
 
 
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
+def make_event(seq: int) -> TickEvent:
+    return TickEvent(seq=seq, fired_at=float(seq - 1), wall_time=0.0)
 
-ticker = Ticker(0.1, hub, name="demo-ticker")
-print(ticker.is_running())  # False
-ticker.start()
-print(ticker.is_running())  # True
 
-time.sleep(0.35)
-ticker.stop()
-print("已触发拍数:", len(handler.seqs))
-print("前后间隔示例:", handler.seqs[:5])
+ticker = RecordingTicker()
+for seq in range(1, 8):
+    event = make_event(seq)
+    if ticker.should_tick(event):
+        ticker.on_tick(event)
+
+print(ticker.hits)  # [1, 4, 7]
+
+ticker.set_tick_period(2)
+print([seq for seq in range(1, 7) if ticker.should_tick(make_event(seq))])
+# [1, 3, 5]
 ```
 
-动态调速：
+覆写资源钩子以管理外部连接：
 
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class SessionTicker(Ticker):
     def __init__(self) -> None:
-        self.times: list[float] = []
+        self._session = None
+
+    def start(self) -> None:
+        if self._session is None:
+            self._session = object()  # 替换为真实连接
+
+    def stop(self) -> None:
+        self._session = None
 
     def on_tick(self, event: TickEvent) -> None:
-        self.times.append(event.fired_at)
-
-
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
-
-ticker = Ticker(0.2, hub)
-ticker.start()
-time.sleep(0.25)
-ticker.set_interval(0.1)   # 下一拍起使用新周期
-time.sleep(0.25)
-ticker.stop()
-
-print("基准周期:", ticker.get_interval())
+        if self._session is not None:
+            ...
 ```
 
 ## 注意事项
 
-1. **守护线程**：`Ticker` 线程是 `daemon=True`，主程序退出时不会阻塞；但正常收尾仍应显式 `stop()`。
-2. **停止超时**：`join` 最多等待 `5.0` 秒；若处理器长时间阻塞，`stop()` 会抛 `RuntimeStateError`，且不会执行 `_after_stop()`，可再次调用 `stop()` 重试。
-3. **重复 `start()` 安全**：线程已存活时不会创建第二个线程；但 `_before_start()` 仍会被调用。
-4. **`stop()` 后不可复用同一线程对象**：`stop()` 会把 `_thread` 置为 `None`，再次 `start()` 会创建新线程；`seq` 也从 `1` 重新计数。
-5. **处理器串行**：需要并发消费时，让 `on_tick()` 只写入队列，由独立消费者处理。
-6. **与 `funnel` 解耦**：`Ticker` 不依赖 `BaseSpout` / `BaseInlet`；需要异步落盘或推送时，在处理器内部组合对应对象。
+1. **ticker 不产生时间**：只声明频率与回调；首次触发、跳拍等调度行为由 `TickClock` 负责。
+2. **tick_period 是拍数而非秒数**：实际秒数 = `TickClock.interval × tick_period`。
+3. **调速立即生效**：分发路径每拍重新读取属性，不需要重启时钟。
+4. **异常不吞没**：默认只打印；若需要上报或统计，请覆写 `handle_exception()`，并注意不要让该回调自身再抛异常。
+5. **基类回调都是空实现**：继承 `Ticker` 后通常只需覆写 `on_tick()`；有资源时再覆写 `start()` / `stop()`。

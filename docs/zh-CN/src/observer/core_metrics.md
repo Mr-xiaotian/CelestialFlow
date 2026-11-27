@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_metrics.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/26
 
 `core_metrics.py` 定义了**图级指标观察者** `MetricsObserver`。它同时承担"写模型"与"只读视图"两种角色：作为观察者从事件中写入每个节点的计数、状态与运行起始时间，并通过只读视图暴露不可变的 `NodeMetrics` 快照。
 
@@ -79,8 +79,8 @@ print(single.input_total if single is not None else None)
 
 ## 与节点 / 装配的关系
 
-- `BaseTaskNode` **不再**自行持有计数与 `TaskMetrics`，节点计数统一由 `MetricsObserver` 依据事件维护。
-- 装配阶段（`assembly/core_run.py`）的 `run_graph_resources` / `run_node_resources` 创建 `MetricsObserver` 并注册到观察者 hub，其只读视图交叉提供给 `LogObserver` 与快照处理器使用。
+- `BaseTaskNode` 不自行持有计数，节点计数统一由 `MetricsObserver` 依据事件维护。
+- 装配阶段（`assembly/core_run.py`）的 `run_local_resources` / `run_reporting_resources` 创建 `MetricsObserver` 并注册到观察者 hub，其只读视图交叉提供给 `LogObserver` 与快照 ticker / `PushObserver` 使用。
 
 ## 注意事项
 

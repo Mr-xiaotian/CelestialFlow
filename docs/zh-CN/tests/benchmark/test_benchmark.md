@@ -1,6 +1,6 @@
 # tests/benchmark/test_benchmark.py
 
-> 📅 最后更新日期: 2026/09/09
+> 📅 最后更新日期: 2026/11/26
 
 ## 作用
 
@@ -10,7 +10,7 @@
 
 - `benchmark_graph`: 接受同步与异步两个 `TaskGraph` 实例，对两者进行 `graph_mode × execution_mode` 的 3×3 组合基准测试。
 - `benchmark_executor`: 接受同步与异步两个 `TaskExecutor` 实例，对 `execution_mode` 的三种取值进行基准测试。
-- `TaskGraph`: 通过 `set_nodes([TaskExecutor(...)])` 构造最小可运行图，节点类型为 `TaskExecutor`（不再使用 `TaskStage` / `set_stages`）。
+- `TaskGraph`: 通过 `set_nodes([TaskExecutor(...)])` 构造最小可运行图，节点类型为 `TaskExecutor`。
 - `TaskExecutor`: 构造最小可运行的同步/异步执行器。
 
 ## 测试覆盖矩阵
@@ -64,8 +64,8 @@ pytest tests/benchmark/test_benchmark.py -k "executor" -v
 
 ## 重要细节
 
-- `benchmark_graph` 内部会按 `graph_mode` × `execution_mode` 的笛卡尔积展开为 9 个独立执行组合，并使用 `clone_graph` 复制图结构以避免相互干扰。
-- `benchmark_executor` 仅在 `execution_mode` 维度上做笛卡尔积（3 种执行模式），并使用 `clone_executor` 复制执行器。
+- `benchmark_graph` 内部会按 `graph_mode` × `execution_mode` 的笛卡尔积展开为 9 个独立执行组合，并使用 `clone_graph` 复制图结构以避免相互干扰。`clone_graph` 支持由 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 组成的图，遇到其它节点类型会抛 `ConfigurationError`。
+- `benchmark_executor` 仅在 `execution_mode` 维度上做笛卡尔积（3 种执行模式），并使用 `clone_node` 复制执行器（克隆体不共享原执行器的观察者、队列与事件客户端）。
 - 两个测试均通过 `pytest.mark.asyncio` 装饰为异步协程，由 `await` 触发基准循环并等待完成。
 
 ## 注意事项

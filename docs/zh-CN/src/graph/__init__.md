@@ -1,6 +1,6 @@
 # src/celestialflow/graph/__init__.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/11/26
 
 Graph 模块是 CelestialFlow 的核心调度系统，负责管理任务节点之间的依赖关系、执行流程和生命周期。它提供了灵活的任务图构建与分析功能。
 
@@ -35,6 +35,7 @@ from celestialflow.graph import (
      - 执行任务图（`start` / `start_async`，按 `graph_mode` 串行/线程/异步执行）
      - 批量设置节点执行模式（`set_node_execution_mode`）与共享事件客户端（`set_ctree`）
      - 图级观察者注册（`add_observer`）与查询（`get_observers`）
+     - 图级节拍器注册（`add_ticker`）与查询（`get_tickers`）；运行期图级 hub 会收纳每个节点的 hub，由同一时钟驱动
      - 图分析（`_build_analysis` 惰性重建：源节点识别、DAG 判定、层级计算；公开入口为 `get_source_nodes()` / `is_dag()` / `get_layers()`）
      - 初始任务与持久化任务注入（`run` / `run_async` / `restore_db` / `inject_tasks` / `inject_terminations`），运行入口支持 `log_level` 与 `report`（`ReportConfig`）参数
 
@@ -72,15 +73,17 @@ from celestialflow.graph import (
 ### 外部关联
 - **与 Node 模块**: 任务图节点（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）由 `celestialflow.node` 提供，`TaskGraph` 仅负责装配、连接与调度
 - **与 Runtime 模块**: 使用 `TaskInQueue`/`TaskOutQueue` 作为节点间通信管道
-- **与 Observer 模块**: 通过 `add_observer()` 注册图级观察者，接收图中所有节点的事件；运行时资源通过 `run_graph_resources` 统一管理
+- **与 Observer 模块**: 通过 `add_observer()` 注册图级观察者，接收图中所有节点的事件
+- **与 Ticker 模块**: 图与节点各持有 `TickHub`，`run()` / `run_async()` 通过 `_inject_tickers()` 把节点 hub 收进图级 hub，再由装配层的 `TickClock` 统一驱动
+- **与 Assembly 模块**: 运行期资源由 `run_local_resources`（`report=None`）或 `run_reporting_resources`（启用上报）统一装配
 - **与 Persistence 模块**: 通过持久化入口（lifecycle / log）实现任务持久化与恢复（`restore_db`）
 
 ## 使用模式
 
 1. **构建任务图**: 创建 `TaskExecutor` 节点（按需使用 `TaskSplitter` / `TaskRouter`）→ `set_nodes()` 注册 → `connect()` 建立依赖
 2. **选择结构**: 对常见模式可直接使用 `TaskChain`/`TaskCross` 等预定义结构
-3. **配置**: 通过 `set_ctree()` 注入事件客户端、`add_observer()` 注册图级观察者
-4. **执行**: 调用 `run()` 或 `run_async()`；可通过 `log_level`（默认 `"INFO"`）设置日志级别，通过 `report=ReportConfig(...)` 启用远程上报（默认 `None` 表示不上报）
+3. **配置**: 通过 `set_ctree()` 注入事件客户端、`add_observer()` 注册图级观察者、`add_ticker()` 注册图级 ticker
+4. **执行**: 调用 `run()` 或 `run_async()`；可通过 `log_level`（默认 `"INFO"`）设置日志级别、`interval`（默认 1.0 秒）设置节拍基准周期，通过 `report=ReportConfig(...)` 启用远程上报（默认 `None` 表示不上报）
 
 ## 使用示例
 
