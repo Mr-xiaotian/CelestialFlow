@@ -96,8 +96,7 @@ class TickClock:
             thread.join(timeout=_JOIN_TIMEOUT)
         if thread.is_alive():
             raise RuntimeStateError(
-                f"TickClock thread did not terminate within "
-                f"{_JOIN_TIMEOUT:g} seconds."
+                f"TickClock thread did not terminate within {_JOIN_TIMEOUT:g} seconds."
             )
         self._thread = None
 
