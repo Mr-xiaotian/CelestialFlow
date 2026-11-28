@@ -1,6 +1,6 @@
 # demo/demo_redis.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
@@ -20,8 +20,8 @@ flowchart LR
     subgraph TG[TaskRedis*]
         direction LR
 
-        RSS[/RedisPushStage/]
-        RPS[/RedisPopStage/]
+        RSS[/RedisTransport/]
+        RPS[/RedisSource/]
 
         RE[(Redis)]
 
@@ -52,8 +52,8 @@ flowchart LR
 タスクを Redis List にプッシュする。
 
 ```python
-def redis_push(task: Any) -> int:
-    """タスクを Redis にプッシュする"""
+def redis_push(task: Any) -> tuple[str, int]:
+    """タスクを Redis にプッシュし、下流の確認用に ``(key, task_id)`` を返す。"""
     key, task_payload = task
     redis_client: redis.Redis = get_redis()
     task_id = next(_task_ids)
@@ -68,7 +68,7 @@ def redis_push(task: Any) -> int:
     return key, task_id
 ```
 
-**動作**：タスクを `(key, payload)` に分解し、JSON としてラップしてから `{key}:input` へ `rpush` する。実際の戻り値は `(key, task_id)` で、下流の `redis_wait` で使用される。
+**動作**：`task` を `(key, payload)` に分解し、JSON としてラップしてから `{key}:input` へ `rpush` し、下流の `redis_wait` で使用する `(key, task_id)` を返す。`task_id` はモジュールレベルの `itertools.count()` に由来し、現在のプロセス内でのみ増加する。
 
 ### `redis_pop`
 
@@ -100,11 +100,11 @@ def redis_pop(key: str) -> Any:
 
 ```mermaid
 flowchart LR
-    subgraph TG[TaskRedis*]
+    subgraph TG[TaskGraph]
         direction LR
 
-        RPS[/RedisPushStage/]
-        RWS[/RedisWaitStage/]
+        RPS[/RedisTransport/]
+        RWS[/RedisAck/]
 
         RE[(Redis)]
         G1((GoWorker))
@@ -168,9 +168,7 @@ def redis_wait(task: tuple[str, int]) -> Any:
 | `get_redis()` | `REDIS_HOST` / `REDIS_PASSWORD` 環境変数に基づいて `redis.Redis(port=6379, db=0, decode_responses=True)` を構築して返す。クライアントのキャッシュは行わない |
 | `_normalize_result(result)` | リモートが書き戻した `result` を正規化する：文字列/バイトはそのまま返す。単一要素リストは唯一の要素を取り出す。複数要素リストはタプルに変換する。その他の型はそのまま返す |
 | `sleep_1_fibonacci` / `sleep_1_sum` / `sleep_1_download` / `sleep_1_report` | 各シナリオの `Start` ノードタスク：1 秒 sleep した後に `(key, payload)` タプルを返す。`key` はそれぞれ `testFibonacci` / `testSum` / `testDownload` / `testReport` |
-| `fibonacci_wrapper` / `sum_int_wrapper` / `download_to_file_wrapper` | ローカル直算ブランチ：`(key, payload)` タプルから `payload` を取り出し、それぞれ `fibonacci` / `sum_int` / `download_to_file` を呼び出す（`download_to_file_wrapper` は現在 `url` のみを渡しており、`download_to_file(task: tuple[str, str])` のシグネチャと一致しない。「発生しうる問題」を参照） |
-
-> `redis_push` のソース上のシグネチャは `int` を返すと注記しているが、実際には `(key, task_id)` タプルを返し、下流の `redis_wait` はこのタプルに依存している。
+| `fibonacci_wrapper` / `sum_int_wrapper` / `download_to_file_wrapper` | ローカル直算ブランチ：`(key, payload)` タプルから `payload` を取り出し、それぞれ `fibonacci` / `sum_int` / `download_to_file` を呼び出す。`download_to_file_wrapper` は `(url, file_path)` を取り出してそのまま `download_to_file` に渡す |
 
 ## Redis データ形式
 
@@ -246,7 +244,7 @@ flowchart TB
 
 - `demo_redis_ack_0`：CPU 集約型フィボナッチ
 - `demo_redis_ack_1`：軽量な合計計算
-- `demo_redis_ack_2`：実際のダウンロード I/O（ローカルブランチは現在、パラメータの形態が一致しないため失敗する。「発生しうる問題」の 8 番目を参照）
+- `demo_redis_ack_2`：実際のダウンロード I/O で、ファイルを `temp/download/` に書き込む
 
 これらは共通のパターンを使用する：
 
@@ -312,14 +310,13 @@ python demo/demo_redis.py
 
 ## 発生しうる問題
 
-1. **デフォルト入口が切り替わっている**：現在の `__main__` は、旧来の `demo_redis_ack_0` ではなく `demo_redis_source_0` をデフォルトで実行する。
+1. **デフォルト入口**：現在の `__main__` は `demo_redis_source_0` をデフォルトで実行し、`demo_redis_ack_0/1/2` はすべてコメントアウトされているため、入口を手動で切り替える必要がある。
 2. **タイムアウト**：外部 Worker が期限までに結果を書き戻さない場合、`redis_wait()` は `CelestialFlowTimeoutError` を送出する。
 3. **プロトコル不一致**：Worker が書き戻す JSON に `status` や `result`/`error` フィールドが欠けている場合、`RemoteWorkerError` が送出される。
-4. **ネットワークとパス依存**：`demo_redis_ack_2` は実際のダウンロード URL とローカルパス `X:/Download/download_py/...` を含むため、環境によって失敗する可能性がある。
+4. **ネットワークとパス依存**：`demo_redis_ack_2` は実際のダウンロード URL を扱い、ファイルは現在の作業ディレクトリ下の `temp/download/` に書き込まれる。ダウンロード失敗は `download_to_file` によって `RuntimeError` としてラップされる。
 5. **アサーションなし**：これは統合デモであり、ビジネス結果の正しさを検証しない。
 6. **ローカル task_id のスコープ**：`redis_push` の `task_id` は現在のプロセス内で増加する値であり、デモや単一端の協調には適しているが、グローバルな分散一意 ID とは等しくない。
 7. **一回限りの消費**：`redis_wait` は結果を取得した直後に `HDEL` するため、同一結果はデフォルトで 2 回読み取られない。
-8. **`download_to_file_wrapper` のパラメータ形態の不一致**：この関数はタスクタプルから `url` を取り出して `download_to_file(url)` を呼び出すが、`demo_utils.download_to_file` のシグネチャは `download_to_file(task: tuple[str, str])` である。文字列を 2 要素タプルとしてアンパックしようとすると `ValueError` を送出するため、`demo_redis_ack_2` のローカル `Download` ブランチは実際にはファイルをダウンロードせず、リモートブランチの挙動のみが外部 Worker に依存する。
 
 ## 注意事項
 
@@ -333,8 +330,9 @@ python demo/demo_redis.py
 
 - `celestialflow`（`TaskGraph`、`TaskExecutor`）
 - `celestialflow.runtime.util_errors`（`CelestialFlowTimeoutError`、`RemoteWorkerError`）
-- `demo_utils`
+- `demo_utils`（`download_to_file`、`fibonacci`、`sleep_1`、`sum_int`）
 - `python-dotenv`
 - `redis`
-- `requests`（`demo_redis_ack_2` のダウンロード用）
-- 外部サービス：Redis、リモート Worker（オプション）
+- `requests`（`demo_utils.download_to_file` 内部で使用）
+- Python 標準ライブラリ：`json`、`os`、`random`、`time`、`itertools`、`pathlib`、`typing`
+- 外部サービス：Redis、リモート Worker（Ack シナリオのみ必要）

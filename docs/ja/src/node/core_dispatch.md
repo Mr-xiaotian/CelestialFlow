@@ -1,6 +1,6 @@
 # src/celestialflow/node/core_dispatch.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 `core_dispatch.py` は `TaskDispatch[T, R, Y]` を定義します。これは `BaseTaskNode` が保持する「タスクスケジューラ」コンポーネントです。ノードオブジェクトの入力キューから `TaskEnvelope` / 終了シグナルを取得し、`execution_mode` に応じてシリアル / スレッド / 非同期のいずれかでノードコールバックを呼び出します。さらに、終了シグナルのマージ、スレッドプールの初期化 / 解放、そして worker の最外層で捕捉された例外をホストの `handle_task_fail` に返して一元的に処理することを担当します。
 
@@ -214,5 +214,5 @@ classDiagram
 2. **終了シグナルのパス**：単一の `TerminationSignal` は `TaskInQueue` で他の発生源とマージされ `TerminationIdPool` となります；スケジューラはプールを受信した際に一括して `TERMINATION_MERGE` を emit し、`TerminationMergeEvent` をブロードキャストします。
 3. **スレッドプールのライフサイクル**：`_pool` は `dispatch_thread` 内でのみ一時的に存在し、開始前に `_init_pool`、終了時に `_release_pool` が呼ばれます。そのため、同一スケジューラは複数回の `start` をまたいで再利用できません。
 4. **非同期パスはイベントループをブロックしない**：`dispatch_async` は `asyncio.to_thread(task_queue.get)` で入力をプルし、`pending` 集合の `len` と `asyncio.wait(FIRST_COMPLETED)` で並行数を制御することで、「受信しながら実行」しつつイベントループを止めません。`asyncio.Semaphore` は使用しません。
-5. **worker のフォールバック例外はホストへ戻る**：`_worker` / `_async_worker` の最外層 `except Exception` は `task_node.handle_task_fail(task_envelope, exception)` を呼び出し、観測者へクラッシュイベントをブロードキャストすることも、ログ inlet の `worker_crash` に書き込むこともありません。
+5. **worker のフォールバック例外はホストへ戻る**：`_worker` / `_async_worker` の最外層 `except Exception` は `task_node.handle_task_fail(task_envelope, exception)` を呼び出し、ホストが失敗イベントのブロードキャストとエラーの永続化を一元的に行います。スケジューラ自身は追加のクラッシュイベントをブロードキャストしません。
 6. **スキップ判定のサポート**：`_worker` / `_async_worker` は実行前に `skip_func` を判定し、該当する場合は `handle_task_skip` を呼び出して直接リターンします。

@@ -1,6 +1,6 @@
 # tests/runtime/test_errors.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 `celestialflow.runtime.util_errors` のカスタム例外体系を検証し、例外の継承関係、デフォルトメッセージ、追加フィールドが期待通りであることを確認します。
@@ -30,14 +30,14 @@
 ## 主要シナリオ
 - 例外が正しい親クラスから継承されているかをチェック（`InvalidOptionError → ConfigurationError → CelestialFlowError` のような多重継承チェーンの検証）。
 - `field`、`value`、`allowed` などの追加フィールドが保存されているかをチェック；`allowed` は `tuple` に正規化されます。
-- デフォルトメッセージの形式 `"{prefix} {field}: {value}. Valid options are {allowed}."`、および `prefix="Bad"` のときのカスタムプレフィックスをチェック。
+- `InvalidOptionError` のメッセージに不正な `value` と `allowed` タプルが含まれること、および `prefix="Bad"` のときのカスタムプレフィックスをチェックします（実装の形式は `"{prefix} {field}: {value}. Valid options are {allowed}."` で、ケースは文字列全体ではなく断片ごとにアサートします）。
 - 異なる不正フィールド値（`execution_mode`、`graph_mode`、`log_level` など）がすべて `InvalidOptionError` によって統一的に処理され、フィールド情報が公開されることをチェック。
 - デフォルト文言とカスタムエラーメッセージが読み取り可能であるかをチェック。
 
 ## 実行方法
 
 ```bash
-pytest tests/runtime/test_errors.py -v
-pytest tests/runtime/test_errors.py -k "invalid_option or execution_mode" -v
-pytest tests/runtime/test_errors.py -k "timeout or termination or graph_structure" -v
+uv run pytest tests/runtime/test_errors.py -v
+uv run pytest tests/runtime/test_errors.py -k "invalid_option or execution_mode" -v
+uv run pytest tests/runtime/test_errors.py -k "timeout or termination or graph_structure" -v
 ```

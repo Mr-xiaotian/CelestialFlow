@@ -1,6 +1,6 @@
 # tests/persist/test_log.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
@@ -29,7 +29,7 @@
 | `TaskSuccessEvent` | `SUCCESS` | タスク表現、結果、所要時間、`[task_id->success_id*]` |
 | `TaskFailEvent` | `ERROR` | 例外型とメッセージ、`[task_id->error_id*]` |
 | `TaskSkipEvent` | `SUCCESS` | タスク表現、`[task_id->skip_id*]` |
-| `TaskRetryEvent` | `WARNING` | リトライ回数、例外型、`[task_id*]` |
+| `TaskRetryEvent` | `WARNING` | リトライ回数、例外型、`[task_id*->retry_id]` |
 | `TerminationInputEvent` | `DEBUG` | `[termination_id*]` |
 | `TerminationMergeEvent` | `TRACE` | `[parent_ids->termination_id*]` |
 
@@ -46,7 +46,7 @@
 ### `test_log_persistence`
 
 - `LogObserver(MetricsObserver(), log_level='INFO')` を構築し、`start()` を呼び出してバックグラウンド書き込みスレッドを起動します。
-- 順に `GraphStartEvent`（グラフ名 / モード / 構造リスト / ノードメタ情報）、`TaskRetryEvent`（`ValueError` を保持）、`GraphEndEvent`、`NodeStartEvent` を送信します。
+- 順に `GraphStartEvent`（グラフ名 / モード / 構造リスト / ノードメタ情報）、`TaskRetryEvent`（`ValueError` と `retry_id` を保持）、`GraphEndEvent`、`NodeStartEvent` を送信します。
 - `wait_until` でポーリングし、ログファイルが存在し、かつ構造行 `| node |` とタスク表現 `hello world` の両方を含むまで待機します。
 - `finally` で `stop()`；最終的にログファイルに `INFO` と `WARNING` の両方のレベルマーカーが存在することをアサートします。
 

@@ -1,6 +1,6 @@
 # src/celestialflow/persist/core_log.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `persist/core_log.py` provides a thread-safe logging system that, via a producer-consumer pattern, uniformly collects, formats, and persists logs to text files under the `logs/` directory.
 
@@ -168,7 +168,7 @@ class LogObserver(Observer):
 | `TaskInputEvent` | DEBUG | Records a task entering the input queue and its source (`from_node` is written as `external` when it is `None`) |
 | `TaskSuccessEvent` | SUCCESS | Records a successful task completion together with the result and elapsed time |
 | `TaskSkipEvent` | SUCCESS | Records a task being skipped |
-| `TaskRetryEvent` | WARNING | Records a task that failed but triggered a retry (including the retry count so far) |
+| `TaskRetryEvent` | WARNING | Records a task that failed but triggered a retry (including the retry count so far and `retry_id`) |
 | `TaskFailEvent` | ERROR | Records a task that failed and cannot be retried (newlines in the exception message are replaced with spaces) |
 
 #### Termination Signal (Termination)
@@ -178,7 +178,7 @@ class LogObserver(Observer):
 | `TerminationInputEvent` | DEBUG | Records termination signal input |
 | `TerminationMergeEvent` | TRACE | Records termination signal merge (including the parent ID list) |
 
-> Tasks and results in logs use the events' own `task_repr` / `result_repr`; event IDs are appended at the end in the form `[task_id->success_id*]`, making it easy to correlate them with ctree events.
+> Tasks and results in logs use the events' own `task_repr` / `result_repr`. Each log entry ends with an event ID to make it easy to correlate with ctree events; the form varies by event: input `[input_id*]`; success / fail / skip `[task_id->result_id*]`; retry `[task_id*->retry_id]`; termination signal input `[termination_id*]`; termination signal merge `[parent_ids->termination_id*]`.
 
 ## Usage Example
 
@@ -199,7 +199,7 @@ finally:
 print(log.log_path)  # logs/flow_log(2026-11-13).log
 ```
 
-In actual usage, `LogObserver` is registered into the hub and started/stopped uniformly by `run_graph_resources` / `run_node_resources` in `assembly/core_run.py`.
+In actual usage, `LogObserver` is registered into the hub by `run_local_resources` / `run_reporting_resources` in `assembly/core_run.py`, and started/stopped uniformly along with the hub's `start()` / `stop()`.
 
 ### Delivering Records Manually
 

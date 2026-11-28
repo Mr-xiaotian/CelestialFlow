@@ -1,6 +1,6 @@
 # bench/bench_persist_spout.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
@@ -54,7 +54,8 @@ In the production run chain, observers consume events, build records, and enqueu
 - The two spouts are respectively inherited by the `BenchLogSpout` / `BenchLifecycleSpout` subclasses from the source `LogSpout` / `LifecycleSpout`, and override `_before_start()` to point the output path at a temporary directory: `BenchLogSpout` opens a text file handle, while `BenchLifecycleSpout` establishes a SQLite connection via `connect_db()`
 - The temporary directory is created by `tempfile.TemporaryDirectory()` (prefixes `cf_bench_log_` / `cf_bench_lifecycle_`) and is cleaned up automatically when the `with` block exits
 - `LifecycleSpout` uses the current project implementation, i.e., "direct `commit()` after each valid change"
-- The record models have all been switched to frozen dataclasses: `build_log_records()` produces `LogRecord(timestamp, level, message)`, and `build_lifecycle_insert_records()` produces `InsertRecord(event_id, ts, node, task)`; the script pushes dataclass instances directly into `spout.get_queue()`, bypassing observers and Inlets
+- The record models have all been switched to frozen dataclasses: `build_log_records()` produces `LogRecord(timestamp, level, message)`, and `build_lifecycle_insert_records()` constructs records as `InsertRecord(input_event_id=..., ts=..., node=..., task=...)`; the script pushes dataclass instances directly into `spout.get_queue()`, bypassing observers and Inlets
+- `InsertRecord`'s `parent_ids` uses the default value `()`; to simulate inputs with lineage, pass a tuple of parent event IDs explicitly
 
 ## Output Metrics
 
@@ -106,6 +107,7 @@ In the production run chain, observers consume events, build records, and enqueu
 | `LifecycleSpout` | 30,000 | 4.6633s | 6,433.23 records/s | 155.44 us |
 
 **Supplementary conclusions for this round**:
+
 - `LogSpout` remains stable at about **1 million records/s** after sample enlargement
 - `LifecycleSpout` remains stable at about **6.4k records/s** after sample enlargement
 - Under the current machine and implementation, `log` is not the bottleneck; `lifecycle/sqlite` is the primary limiting factor
@@ -145,4 +147,4 @@ python bench/bench_persist_spout.py --log-count 300000 --lifecycle-count 30000
 ## Dependencies
 
 - Python standard library (`argparse`, `tempfile`, `time`, `pathlib`)
-- `celestialflow.persist` from project source (`core_lifecycle.LifecycleSpout`, `core_log.LogSpout`, `util_sqlite.connect_db`)
+- `celestialflow.persist` from project source (the package-root exports `InsertRecord`, `LifecycleSpout`, `LogRecord`, `LogSpout`) and `celestialflow.persist.util_sqlite.connect_db`

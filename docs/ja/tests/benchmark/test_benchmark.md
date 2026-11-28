@@ -1,6 +1,6 @@
 # tests/benchmark/test_benchmark.py
 
-> 📅 最終更新日: 2026/09/09
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
@@ -10,7 +10,7 @@
 
 - `benchmark_graph`: 同期と非同期の2つの `TaskGraph` インスタンスを受け取り、両者に対して `graph_mode × execution_mode` の 3×3 組み合わせベンチマークを実行。
 - `benchmark_executor`: 同期と非同期の2つの `TaskExecutor` インスタンスを受け取り、`execution_mode` の3つの値に対してベンチマークを実行。
-- `TaskGraph`: `set_nodes([TaskExecutor(...)])` で最小可搬グラフを構築。ノード型は `TaskExecutor`（`TaskStage` / `set_stages` は使用しない）。
+- `TaskGraph`: `set_nodes([TaskExecutor(...)])` で最小可搬グラフを構築。ノード型は `TaskExecutor`。
 - `TaskExecutor`: 最小可搬の同期/非同期エグゼキュータを構築。
 
 ## テストカバレッジマトリックス
@@ -64,8 +64,8 @@ pytest tests/benchmark/test_benchmark.py -k "executor" -v
 
 ## 重要な詳細
 
-- `benchmark_graph` は内部で `graph_mode` × `execution_mode` のデカルト積を 9 つの独立した実行組み合わせに展開し、`clone_graph` を使用してグラフ構造を複製し相互干渉を避けます。
-- `benchmark_executor` は `execution_mode` 次元のみでデカルト積（3 つの実行モード）を行い、`clone_executor` を使用してエグゼキュータを複製します。
+- `benchmark_graph` は内部で `graph_mode` × `execution_mode` のデカルト積を 9 つの独立した実行組み合わせに展開し、`clone_graph` を使用してグラフ構造を複製し相互干渉を避けます。`clone_graph` は `TaskExecutor` / `TaskSplitter` / `TaskRouter` から構成されるグラフをサポートし、その他のノード型に遭遇すると `ConfigurationError` を送出します。
+- `benchmark_executor` は `execution_mode` 次元のみでデカルト積（3 つの実行モード）を行い、`clone_node` を使用してエグゼキュータを複製します（クローン体は元のエグゼキュータの観測者、キュー、イベントクライアントを共有しません）。
 - 両方のテストは `pytest.mark.asyncio` で非同期コルーチンとして装飾されており、`await` がベンチマループをトリガして完了を待ちます。
 
 ## 注意事項

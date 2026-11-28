@@ -1,6 +1,6 @@
 # src/celestialflow/__init__.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 概要
 
@@ -94,14 +94,14 @@ SQLite ベースのレコード照会機能を提供する。
 
 ### ticker — 定時駆動
 
-Ticker ベースの定時タスクイベント駆動能力を提供する。
+「クロック → 分配ハブ → タイマーリーフ」の三層テンポ機能を提供する。パッケージルートはクロック、イベント、ハブ、リーフ基底クラスをエクスポートする。既定の基準周期 `DEFAULT_TICK_INTERVAL` は `celestialflow.ticker` 内でのみエクスポートされる。
 
 | エクスポートシンボル | 説明 |
 |----------|------|
-| `Ticker` | 周期的にトリガーされるイベントジェネレーター |
-| `TickEvent` | 1 回の tick で生成されるイベントオブジェクト |
-| `TickHandler` | TickEvent を処理するコールバックインターフェース型 |
-| `TickHub` | tick イベントを一連の TickHandler にブロードキャストするハブ |
+| `TickClock` | 時間源。バックグラウンドスレッドが基準周期で `TickEvent` を生成し、ルート ticker を駆動する |
+| `TickEvent` | 1 回のテンポの不変な時系列スナップショット（`seq` / `fired_at` / `wall_time`） |
+| `Ticker` | タイマーリーフ基底クラス。`tick_period` を宣言し、`on_tick()` などのコールバックを提供する |
+| `TickHub` | テンポ分配センター。自身も `Ticker` であり、`tick_period` でフィルタリングしてネストできる |
 
 ---
 
@@ -123,8 +123,8 @@ Ticker ベースの定時タスクイベント駆動能力を提供する。
 
 | サブパッケージ | 常用シンボル | インポート方法 | 説明 |
 |------|----------|----------|------|
-| `assembly` | `run_graph_resources` / `run_node_resources` | `from celestialflow.assembly import ...` | 実行期リソース装配コンテキスト。通常は `TaskGraph.run()` / `TaskExecutor.run()` の内部で呼び出される |
-| `reporter` | `PushInlet` / `PushSpout` / `NullPushSpout` / `PushSnapshotHandler` / `InjectionHandler` / `InjectionTarget` | `from celestialflow.reporter import ...` | リモート報告、状態スナップショット、タスク注入 |
+| `assembly` | `run_reporting_resources` / `run_local_resources` | `from celestialflow.assembly import ...` | 実行期リソース装配コンテキスト。通常は `TaskGraph.run()` / `TaskExecutor.run()` の内部で呼び出される |
+| `reporter` | `PushObserver` / `PushInlet` / `PushSpout` / `NullPushSpout` / `SnapshotTicker` / `InjectionTicker` / `InjectionTarget` | `from celestialflow.reporter import ...` | リモート報告、状態スナップショット、タスク注入 |
 | `persist` | `LifecycleObserver` / `LogObserver` / `LifecycleSpout` / `LogSpout` など | `from celestialflow.persist import ...` | タスクライフサイクルと実行ログの永続化 |
 | `observer` | `MetricsObserver`、`Event` およびすべてのイベント型 | `from celestialflow.observer import ...` | 指標オブザーバーとイベント DTO |
 
@@ -153,8 +153,8 @@ __all__ = [
     "TaskSplitter",
     "TaskWheel",
     "TerminationSignal",
+    "TickClock",
     "TickEvent",
-    "TickHandler",
     "TickHub",
     "Ticker",
     "benchmark_executor",
@@ -304,7 +304,7 @@ graph TD
     end
 
     subgraph ticker
-        K["Ticker<br/>TickEvent<br/>TickHandler<br/>TickHub"]
+        K["TickClock<br/>TickEvent<br/>TickHub<br/>Ticker"]
     end
 
     subgraph runtime
@@ -327,5 +327,5 @@ graph TD
 
 - **パッケージルートは公開 API のみをエクスポートする**：`__all__` には `MetricsObserver`、`DEFAULT_REPORT_URL`、`TaskEnvelope` などのシンボルは含まれず、対応するサブパッケージからインポートする（例：`from celestialflow.observer import MetricsObserver`）。
 - **使い切りオブジェクト**：`TaskGraph` / `TaskExecutor` の `run()` / `run_async()` はいずれも使い切りの呼び出しであり、繰り返し実行するにはインスタンスを再構築する必要がある。これこそが `celestialflow.benchmark` でクローンツールが必要になる理由である。
-- **実行エントリのパラメータ**：`TaskGraph.run()` / `run_async()` のシグネチャは `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, report=None)`；`TaskExecutor.run()` / `run_async()` は `if_put_signal` と `log_level` のみで `report` をサポートしない。
+- **実行エントリのパラメータ**：`TaskGraph.run()` / `run_async()` のシグネチャは `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL, report=None)`；`TaskExecutor.run()` / `run_async()` のシグネチャは `(task_source, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL)` であり、`report` をサポートしない。
 - **組み込みの状態スナップショットメソッドはない**：`TaskGraph` は `get_status_snapshot()` を提供しない。実行時の統計は `add_observer()` で `MetricsObserver` を登録して取得し、構造情報は `get_nodes()` / `get_edges()` / `get_node_meta()` で取得する。

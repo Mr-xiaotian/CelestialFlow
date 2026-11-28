@@ -1,6 +1,6 @@
 # src/celestialflow/node/__init__.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
@@ -91,12 +91,14 @@ router = TaskRouter("LengthRouter", route_by_length)
 
 ## 他のモジュールとの関連
 
-- **`core_node`**: 基底クラス `BaseTaskNode` と内部スケジューラ `TaskDispatch` を定義し、すべてのノードのランタイム骨格です。
+- **`core_node`**: 基底クラス `BaseTaskNode` を定義し、すべてのノードのランタイム骨格です；内部スケジューラ `TaskDispatch` は `core_dispatch` にあります。
 - **`core_nodes`**: 3 つの公共ノードクラスを提供します。
+- **`core_dispatch`**: `TaskDispatch` を定義し、`execution_mode` に応じてノードのタスクキューを直列 / スレッド / 非同期で消費します。
 - **`runtime`**: ノードは `TaskEnvelope` / `TaskInQueue` / `TaskOutQueue` / `EventClient` / `TerminationSignal` / `CTreeEvent` を通じてキューとイベントの通信を行います。
 - **`observer`**: ノードは `ObserverHub` を通じてイベントをブロードキャストします（統一エントリは `observers.on_event(event)`）。`MetricsObserver` がイベントに基づいてカウントを維持します。
 - **`persist`**: `LifecycleObserver` / `LogObserver` が観測者としてイベントを消費し、タスクのライフサイクルとログをディスクに永続化します（内部でそれぞれ `LifecycleInlet` / `LifecycleSpout`、`LogInlet` / `LogSpout` を保持）。
-- **`assembly`**: 単一ノードの独立実行時は `run_node_resources` が `MetricsObserver` / `LifecycleObserver` / `LogObserver` を組み立て、一括で起動・停止します。
+- **`assembly`**: 単一ノードの独立実行時は `run_local_resources` が `MetricsObserver` / `LifecycleObserver` / `LogObserver` を組み立て、クロックとともにノードの `tickers` hub を駆動します。
+- **`ticker`**: ノードは `TickHub`（`add_ticker` / `get_tickers`）を保持します；独立実行時は組み立て層の `TickClock` が駆動し、グラフスケジューリングに参加する際はグラフレベル hub に収容されます。
 
 ## 注意事項
 

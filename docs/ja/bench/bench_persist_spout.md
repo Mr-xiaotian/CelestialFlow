@@ -1,6 +1,6 @@
 # bench/bench_persist_spout.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
@@ -53,7 +53,8 @@ flowchart LR
 - 2 つの spout はそれぞれ `BenchLogSpout` / `BenchLifecycleSpout` サブクラスがソース内の `LogSpout` / `LifecycleSpout` を継承し、`_before_start()` をオーバーライドして出力パスを一時ディレクトリに向ける：`BenchLogSpout` はテキストファイルのハンドルを開き、`BenchLifecycleSpout` は `connect_db()` で SQLite 接続を確立する
 - 一時ディレクトリは `tempfile.TemporaryDirectory()`（プレフィックス `cf_bench_log_` / `cf_bench_lifecycle_`）で作成され、`with` ブロックを抜けると自動的にクリーンアップされる
 - `LifecycleSpout` は現在のプロジェクト実装、すなわち「各有効変更後に直接 `commit()`」を使用
-- レコードモデルはすべて frozen dataclass に変更済み：`build_log_records()` は `LogRecord(timestamp, level, message)` を、`build_lifecycle_insert_records()` は `InsertRecord(event_id, ts, node, task)` を生成する。スクリプトは dataclass インスタンスを直接 `spout.get_queue()` に投入し、オブザーバーや Inlet を経由しない
+- レコードモデルはすべて frozen dataclass に変更済み：`build_log_records()` は `LogRecord(timestamp, level, message)` を、`build_lifecycle_insert_records()` は `InsertRecord(input_event_id=..., ts=..., node=..., task=...)` を生成する。スクリプトは dataclass インスタンスを直接 `spout.get_queue()` に投入し、オブザーバーや Inlet を経由しない
+- `InsertRecord` の `parent_ids` はデフォルト値 `()` を使用する。血縁付きの入力を模擬する場合は、親イベント ID のタプルを明示的に渡せる
 
 ## 出力指標
 
@@ -145,4 +146,4 @@ python bench/bench_persist_spout.py --log-count 300000 --lifecycle-count 30000
 ## 依存
 
 - Python 標準ライブラリ（`argparse`、`tempfile`、`time`、`pathlib`）
-- プロジェクトソースコード内の `celestialflow.persist`（`core_lifecycle.LifecycleSpout`、`core_log.LogSpout`、`util_sqlite.connect_db`）
+- プロジェクトソースコード内の `celestialflow.persist`（パッケージルートが公開する `InsertRecord`、`LifecycleSpout`、`LogRecord`、`LogSpout`）と `celestialflow.persist.util_sqlite.connect_db`

@@ -1,12 +1,12 @@
 # demo/demo_structure.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
 `core_structure.py` であらかじめ定義された複数のグラフ構造（DAG と循環グラフ）をデモし、CelestialFlow におけるチェーン、クロス、グリッド、ループ、ホイール、完全グラフなど多様なトポロジーでの構築と実行方法を示す。
 
-> `demo_structure.py` に元々あった `demo_forest`（2 つの独立したツリー状 DAG）は削除され、フォレストのサンプルは現在 [demo_web.py](https://github.com/Mr-xiaotian/CelestialFlow/blob/main/docs/zh-CN/demo/demo_web.md) の `demo_forest()` に存在する。
+> フォレスト（2 つの独立したツリー状 DAG）のサンプルは [demo_web.md](https://github.com/Mr-xiaotian/CelestialFlow/blob/main/docs/zh-CN/demo/demo_web.md) の `demo_forest()` にあり、本ファイルには含まれない。
 
 ## デモ構造
 
@@ -31,21 +31,21 @@ flowchart LR
     D --> E["NodeE<br/>square"]
 ```
 
-線形 5 ノードチェーン。データは `NodeA → NodeB → NodeC → NodeD → NodeE` の順に流れ、各ノードは二乗演算（`square`、1 秒の sleep を含む）を実行する。`TaskChain` で構築され、`chain.run({"NodeA": list(range(20))}, if_put_signal=False)` で起動する。
+線形 5 ノードチェーン。データは `NodeA → NodeB → NodeC → NodeD → NodeE` の順に流れ、各ノードは二乗演算（`square`、1 秒の sleep を含む）を実行する。`TaskChain` で構築され、`chain.run({"NodeA": list(range(20))})` で起動する。この呼び出しは既定の `if_put_signal=True` を使用するため、実行終了時に自動で終了シグナルが注入される。
 
 #### Cross（クロス）— `demo_cross`
 
 ```mermaid
 flowchart LR
-    subgraph Layer1["第1層"]
+    subgraph Layer1["第一層"]
         A["NodeA"]
         B["NodeB"]
         C["NodeC"]
     end
-    subgraph Layer2["第2層"]
+    subgraph Layer2["第二層"]
         D["NodeD"]
     end
-    subgraph Layer3["第3層"]
+    subgraph Layer3["第三層"]
         E["NodeE"]
         F["NodeF"]
         G["NodeG"]
@@ -158,21 +158,21 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A["NodeA<br/>add_one_sleep"] --> B["NodeB<br/>add_one_sleep"]
-    B --> C["NodeC<br/>add_one_sleep"]
+    A["NodeA<br/>sleep_1"] --> B["NodeB<br/>sleep_1"]
+    B --> C["NodeC<br/>sleep_1"]
     C -.->|ループバック| A
 ```
 
-3 ノード閉ループ自己ロック構造。`TaskLoop` で構築。タスクが入ると A → B → C → A の間を継続的に循環し、外部から終了されるまで続く。
+3 ノード閉ループ自己ロック構造。`TaskLoop` で構築。いずれのノードも `sleep_1` を使用して入力をそのまま返し、タスクが入ると A → B → C → A の間を継続的に循環し、外部から終了されるまで続く。
 
 #### Wheel（ホイール）— `demo_wheel`
 
 ```mermaid
 flowchart TD
-    Core["Core<br/>square"] --> Side1["Side1<br/>add_one_sleep"]
-    Core --> Side2["Side2<br/>add_one_sleep"]
-    Core --> Side3["Side3<br/>add_one_sleep"]
-    Core --> Side4["Side4<br/>add_one_sleep"]
+    Core["Core<br/>sleep_1"] --> Side1["Side1<br/>sleep_1"]
+    Core --> Side2["Side2<br/>sleep_1"]
+    Core --> Side3["Side3<br/>sleep_1"]
+    Core --> Side4["Side4<br/>sleep_1"]
     Side1 -.->|ループバック| Core
     Side2 -.->|ループバック| Core
     Side3 -.->|ループバック| Core
@@ -185,12 +185,12 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    N1["Node1<br/>add_5"] <--> N2["Node2<br/>add_10"]
-    N1 <--> N3["Node3<br/>square"]
+    N1["Node1<br/>sleep_1"] <--> N2["Node2<br/>sleep_1"]
+    N1 <--> N3["Node3<br/>sleep_1"]
     N2 <--> N3
 ```
 
-3 ノード完全グラフ。すべてのノードが相互に接続されている。`TaskComplete` で構築され、データは全接続トポロジー内を流れる。
+3 ノード完全グラフ。すべてのノードが相互に接続されている。`TaskComplete` で構築され、いずれのノードも `sleep_1` を使用し、データは全接続トポロジー内を流れ続ける。
 
 #### Multi-Cycle（多環相互接続）— `demo_multi_cycle`
 
@@ -221,15 +221,15 @@ flowchart TD
 
 - DAG 構造：`demo_chain` の `TaskChain` は `graph_mode` を明示的に渡さず、その 5 つのノードはすべて `execution_mode="serial"` を使用する。`demo_cross` / `demo_network` / `demo_star` / `demo_fanin` / `demo_grid` のノードはほとんどが `execution_mode="thread"`
 - `demo_grid`：`TaskGrid` はデフォルトの `graph_mode="thread"` を使用する（ソースコードでは `graph_mode` を明示的に渡していない）
-- 循環グラフ：`demo_loop` / `demo_wheel` / `demo_complete` / `demo_multi_cycle` はいずれも明示的に `if_put_signal=False` を渡す（つまり自動終了シグナルを注入しない）。`demo_chain` も同様に `if_put_signal=False` を渡す。循環グラフを実行するときは手動終了の準備を推奨
-- 各デモは `<graph>.set_ctree(ctree_client)` のコメント状態で CelestialTree を有効化するかどうかを制御する（デフォルトではコメントアウトされ、有効化しない）。実際に有効かどうかは `CTREE_HOST`/`CTREE_HTTP_PORT`/`CTREE_GRPC_PORT` などの環境変数とサービス側の準備状況に依存する
+- 循環グラフ：`demo_loop` / `demo_wheel` / `demo_complete` / `demo_multi_cycle` はいずれも明示的に `if_put_signal=False` を渡す（つまり自動終了シグナルを注入しない）。`demo_chain` は既定の `if_put_signal=True` を使用する
+- ソースコードは `set_ctree()` を呼び出しておらず、`celestialtree` にも依存しない。イベントは既定で `LocalEventClient` を通る
 - `demo_network`、`demo_star`、`demo_fanin`、`demo_wheel` は定義済みだが、`__main__` からは呼び出されない
 
 ## 発生しうる問題
 
 1. **実行時間が長い**：`demo_chain`（20 タスク × 5 ノード、`execution_mode="serial"`）と `demo_grid`（4×4 グリッド、`add_one_sleep` は 1 秒の sleep を含む）はいずれも大量の sleep を蓄積する。`__main__` は 6 つのデモを順に実行するため、全体の所要時間は数分に達することがある。
-2. **循環グラフが自動停止しない可能性がある**：4 つの循環グラフサンプルはいずれも明示的に `if_put_signal=False` を渡す（自動終了シグナルを注入しない）。うち `demo_wheel` の `Core` は `square` を使用するため（例外をスローしない）、タスクは継続的にループバックしてローテーションする。それ以外のサンプルは、タスクが `add_one_sleep` の例外閾値（n>30）まで増加した後、新しいタスクを生成しなくなるため、やはり自動的に終了しない。実行前に **Ctrl+C** で手動終了できるよう準備しておくことを推奨。
-3. **sleep 遅延の蓄積**：`square` と `add_one_sleep` はいずれも 1 秒の sleep を含み、タスク数が多いと総所要時間が明らかに増加する。
+2. **循環グラフが自動停止しない**：4 つの循環グラフサンプルはいずれも明示的に `if_put_signal=False` を渡す。ノード関数はすべて `sleep_1`（入力をそのまま返し、例外をスローしない）を使用するため、タスクは無限にループする。実行前に **Ctrl+C** で手動終了できるよう準備しておくことを推奨。
+3. **sleep 遅延の蓄積**：`square`、`sleep_1`、`add_one_sleep` はいずれも 1 秒の sleep を含み、タスク数が多いと総所要時間が明らかに増加する。
 4. **アサーションなし**：フレームワークが起動・実行できることのみを検証し、結果の数値はチェックしない。
 
 ## 実行方法
@@ -240,59 +240,18 @@ python demo/demo_structure.py
 
 > **注意**：`__main__` は `demo_chain()`、`demo_cross()`、`demo_grid()`、`demo_loop()`、`demo_complete()`、`demo_multi_cycle()` を順に呼び出す。うち `demo_loop`、`demo_complete`、`demo_multi_cycle` は循環グラフであり、継続的に実行される可能性があるため、**Ctrl+C** で手動終了できるように準備することを推奨。他の構造（`demo_network`、`demo_star` など）を実行したい場合は、`__main__` 内で対応する関数を直接呼び出すこと。
 
-## 想定される動作
+## 想定される出力と動作
 
-以下の出力はすべて期待される出力（mock）である：ソースコードはこれらの構造に `PrintObserver` を登録していないため、実際に実行してもターミナルには下記のタスクごとのログや `Summary` は表示されない。
+ソースコードはオブザーバーを登録しておらず、`print` 文もないため、**タスクごとのログや `Summary` は出力されない**。ターミナルにはフレームワーク自身の実行ログのみが表示される。
 
-### DAG 構造
+- `demo_chain` / `demo_cross` / `demo_grid`：DAG（`if_put_signal` の既定値は `True`）であり、タスク処理後に自動的に終了する。`demo_chain` の 20 タスクはそれぞれ 1 秒 sleep を含む 5 ノードを直列に通過する。`demo_grid` では `Grid00` の入力 `range(10)` のうち `0` が `add_one_sleep` の `ValueError` を引き起こし、残りのタスクはグリッドに沿って伝播する。
+- `demo_loop`：起動後、タスクは `NodeA → NodeB → NodeC → NodeA` の間を無限に循環し、プロセスは自ら終了しないため **Ctrl+C** が必要。
+- `__main__` は `demo_loop()` の箇所でブロックされるため、同一プロセス内で後続の `demo_complete()` と `demo_multi_cycle()` は実行されない。これらの構造を観察するには個別に呼び出す必要がある。
+- `demo_complete` / `demo_multi_cycle` も同様に `if_put_signal=False` を使用するため、単独で実行しても循環し続ける。
 
-```text
-=== demo_chain (5-node linear chain) ===
-[NodeA] Input: 2 -> Output: 4
-[NodeB] Input: 4 -> Output: 16
-[NodeC] Input: 16 -> Output: 256
-[NodeD] Input: 256 -> Output: 65536
-[NodeE] Input: 65536 -> Output: 4294967296
-```
-
-```text
-=== demo_grid (4x4 grid) ===
-[Grid00] -> [Grid01] [Grid10]
-[Grid01] -> [Grid02] [Grid11]
-...
---- Summary ---
-Grid00: success=9  fail=1
-Grid33: success=180  fail=0
-```
-
-### 循環グラフ
-
-```text
-=== demo_loop (3-node closed loop) ===
-[NodeA] Input: 1 -> Output: 2
-[NodeB] Input: 2 -> Output: 3
-[NodeC] Input: 3 -> Output: 4
-[NodeA] Input: 4 -> Output: 5
-... (継続的に循環、自動停止しない)
-```
-
-```text
-=== demo_complete (3-node complete graph) ===
-[Node1] Input: 5 -> Output: 10
-[Node2] Input: 10 -> Output: 20
-[Node3] Input: 20 -> Output: 400
-... (継続的に循環)
-```
-
-> **重要**：循環グラフサンプル（`demo_loop`、`demo_wheel`、`demo_complete`、`demo_multi_cycle`）はいずれも明示的に `if_put_signal=False` を渡すため、終了シグナルが自動注入されず、デフォルト実行時に継続的にループする可能性がある。**Ctrl+C** で手動終了することを推奨。
-
-> 複数の構造を順に実行する場合、`Summary` セクションに各ノードの成功/失敗カウントが表示される。
-> 上記の各レベルの `Input -> Output` と `Summary` はいずれも模式的な出力である。ソースコードはこれらの構造に `PrintObserver` を登録していないため、実際のターミナル出力はフレームワークのログに準じる。
-> `demo_grid` のカウントは mock の推計：`Grid00` は `range(10)` を入力とし、そのうち `0` が `add_one_sleep` の `ValueError` をトリガーして失敗する。残りのタスクは 4×4 グリッドに沿って下方に伝播し、`Grid33` には合計 180 件のタスクが集約される。
+> タスクレベルの出力を確認したい場合は、ノードまたはグラフに `PrintObserver` を登録すればよい。本スクリプトは既定で何も出力しない。
 
 ## 依存関係
 
 - `celestialflow`（`TaskGraph`、`TaskChain`、`TaskCross`、`TaskGrid`、`TaskLoop`、`TaskWheel`、`TaskComplete`、`TaskExecutor`）
 - `demo_utils`
-- `python-dotenv`
-- `celestialtree`（モジュールレベルの `import`。存在しない場合スクリプトは起動できない。各 `set_ctree` 呼び出しはデフォルトでコメントアウトされており、サーバー側は必須ではない）

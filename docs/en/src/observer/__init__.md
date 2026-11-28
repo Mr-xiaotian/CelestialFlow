@@ -1,6 +1,6 @@
 # src/celestialflow/observer/__init__.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 The `observer` module is CelestialFlow's **observability module**, responsible for the observer protocol, unified event types, the event dispatch hub, and the built-in metrics and progress output observers.
 
@@ -34,8 +34,8 @@ The exported symbols can be categorized as follows:
 | Exported Symbol | Source Module | Description |
 |---------|---------|------|
 | `Event` | `core_event` | Base class of all observed events; serves only as a type marker and carries no state |
-| `Observer` | `core_observer` | Observer base class, declaring only the unified `on_event(event)` and `handle_exception(exception)` |
-| `ObserverHub` | `core_hub` | Observer dispatch hub, itself also an `Observer`, forwarding events in registration order and providing `find()` |
+| `Observer` | `core_observer` | Observer base class, declaring the unified `on_event(event)`, the lifecycle hooks `start()` / `stop()`, and `handle_exception(exception)` |
+| `ObserverHub` | `core_hub` | Observer dispatch hub, itself also an `Observer`, forwarding events in registration order, starting/stopping observers uniformly, and providing `find()` |
 | `MetricsObserver` | `core_metrics` | Graph-level metrics observer (write model + read-only view), maintaining node counts and status based on events |
 | `PrintObserver` | `core_print` | `print`-based console observer, convenient for local debugging and example demonstrations |
 | `NodeStartEvent` / `NodeEndEvent` | `core_event` | Node start / end events |
@@ -46,16 +46,16 @@ The exported symbols can be categorized as follows:
 ## File Descriptions
 
 1. **core_observer.py** (`Observer`)
-   - **Purpose**: Executor lifecycle observer base class, declaring only `on_event` and `handle_exception`.
-   - **Features**: All events enter through a single entry point, and subclasses dispatch by type using `match`; the base class is not an `ABC`.
+   - **Purpose**: Executor lifecycle observer base class, declaring `on_event`, the `start` / `stop` resource hooks, and `handle_exception`.
+   - **Features**: All events enter through a single entry point, and subclasses dispatch by type using `match`; `start` / `stop` are empty by default and required to be idempotent; the base class is not an `ABC`.
 
 2. **core_event.py** (`Event` + 11 event `dataclass`es)
    - **Purpose**: Defines the unified event base class and all event types of the task / node / task graph lifecycle.
    - **Features**: Concrete events are read-only data classes with `frozen=True, slots=True`; `Event` uses `__slots__ = ()` and carries no state.
 
 3. **core_hub.py** (`ObserverHub`)
-   - **Purpose**: Observer dispatch hub, forwarding each received event to registered observers in registration order; `find()` searches observers recursively by type.
-   - **Features**: It is itself also an `Observer`; the observer list uses copy-on-write.
+   - **Purpose**: Observer dispatch hub, forwarding each received event to registered observers in registration order; `find()` searches observers recursively by type; `start()` / `stop()` uniformly orchestrate the acquisition and release of observer resources.
+   - **Features**: It is itself also an `Observer`; the observer list uses copy-on-write; `start` runs in forward order and `stop` in reverse order, and a startup failure rolls back in reverse order.
 
 4. **core_metrics.py** (`MetricsObserver`)
    - **Purpose**: Graph-level metrics observer, maintaining each node's counts, status, and run start time based on events.
@@ -73,13 +73,14 @@ The exported symbols can be categorized as follows:
 
 ### External Relationships
 - **With Node Module**: `BaseTaskNode` holds `ObserverHub observers`, constructs an event when it occurs, and calls `hub.on_event(...)` to broadcast it; when reading results it uses `observers.find(LifecycleObserver)` to locate the lifecycle observer and obtain its `db_path`.
-- **With Persist Module**: `LifecycleObserver` / `LogObserver` are `Observer` subclasses, registered into the hub by `run_node_resources` / `run_graph_resources`, consuming events and writing them to disk.
-- **With Assembly Module**: `assembly/core_run.py` assembles the `ObserverHub` and registers `MetricsObserver`, `LifecycleObserver`, `LogObserver`, etc.
+- **With Persist Module**: `LifecycleObserver` / `LogObserver` are `Observer` subclasses, registered into the hub by `run_local_resources` / `run_reporting_resources`, and started/stopped uniformly along with the hub's `start` / `stop`.
+- **With Assembly Module**: `assembly/core_run.py` assembles the `ObserverHub` and registers `MetricsObserver`, `LifecycleObserver`, `LogObserver`, etc., and calls `observers.start()` / `observers.stop()` to drive the lifecycle.
 
 ## Architecture Features
 
 ### Event-Driven Dispatch
 - **Single entry**: All observers only implement `on_event(event)`; event objects are read-only `dataclass`es defined in `core_event.py`, carrying rich fields.
+- **Resource lifecycle**: Observers manage background threads, files, and connections through the `start()` / `stop()` hooks; `ObserverHub` starts in forward order and stops in reverse order, and rolls back in reverse order when startup fails.
 - **Explicit lifecycle timestamps**: The start/end times of nodes and task graphs are carried by event fields (`start_time` / `end_time`), so observers do not need to sample `time.time()` themselves.
 - **Multicast dispatch**: `ObserverHub` broadcasts the same event to all registered observers at once.
 - **Exception isolation**: An exception raised by a single observer callback is caught by the hub and handed to that observer's own `handle_exception`, **without interrupting** the dispatch to other observers, nor escaping into the framework execution path.
@@ -108,6 +109,13 @@ class MyObserver(Observer):
 hub = ObserverHub()
 hub.add_observer(MyObserver())
 hub.add_observer(MetricsObserver())
+
+hub.start()
+try:
+    # ... run a task graph or node ...
+    pass
+finally:
+    hub.stop()
 ```
 
 Find a registered observer:
@@ -126,4 +134,4 @@ print(printer.name if printer is not None else None)  # StageA
 
 1. **Import path**: Import the above symbols from `celestialflow.observer`, not from the legacy `celestialflow.observability`.
 2. **Metrics and progress are separate**: use `MetricsObserver` for structured node metrics; use `PrintObserver` when only console progress output is needed.
-3. **Observers only implement `on_event`**: The legacy per-callback methods such as `on_node_start` / `on_task_success` have all been removed.
+3. **Observer event and lifecycle entry points**: Events only enter through `on_event`; resource acquisition / release goes through `start` / `stop`, orchestrated uniformly by the hub. The legacy per-callback methods such as `on_node_start` / `on_task_success` have all been removed.

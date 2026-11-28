@@ -1,17 +1,22 @@
 # src/celestialflow/ticker/__init__.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`ticker` is CelestialFlow's **time-driven module**: it produces ticks at a fixed base interval in a dedicated background thread and dispatches them scaled by the `tick_period` declared by each handler. It is independent of the event-driven `observer` / `funnel` and can be combined on demand where used.
+`ticker` is CelestialFlow's **time-driven module**, composed of three layers:
 
-A typical use is the reporting chain of `reporter`: `PushSnapshotHandler` pushes a status snapshot every tick, and `InjectionHandler` pulls remote injections every 5 ticks.
+1. **Time source**: `TickClock` produces ticks at a fixed base interval in a dedicated background thread;
+2. **Dispatch layer**: `TickHub` forwards ticks layer by layer after filtering by each sub-ticker's `tick_period`, and hubs can be nested freely;
+3. **Leaf handlers**: `Ticker` declares "how many ticks apart it cares" and implements `on_tick()`.
+
+It is independent of the event-driven `observer` / `funnel` and can be combined on demand where used. A typical use is the reporting chain of `reporter`: `SnapshotTicker` pushes a status snapshot every tick, and `InjectionTicker` pulls remote injections every 5 ticks.
 
 ## Exported Symbols
 
 ```python
 __all__ = [
+    "DEFAULT_TICK_INTERVAL",
+    "TickClock",
     "TickEvent",
-    "TickHandler",
     "TickHub",
     "Ticker",
 ]
@@ -19,12 +24,13 @@ __all__ = [
 
 | Symbol | Source | Description |
 |------|------|------|
-| `TickEvent` | `core_event.py` | Immutable timing snapshot of one tick (sequence number, interval, scheduled/actual fire time, drift, skipped count) |
-| `TickHandler` | `core_handler.py` | Base class of tick handlers, declaring `tick_period` and providing `should_tick()` / `on_tick()` / `handle_exception()` |
-| `TickHub` | `core_hub.py` | Tick dispatch hub, itself also a `TickHandler`, forwarding ticks after filtering by each sub-handler's `tick_period` |
-| `Ticker` | `core_ticker.py` | Time source and background thread, producing `TickEvent` at the base interval and driving the root handler |
+| `DEFAULT_TICK_INTERVAL` | `core_clock.py` | Default base interval `1.0` seconds; the graph / node run entries use it as the default `interval` |
+| `TickClock` | `core_clock.py` | Time source; a background daemon thread produces `TickEvent` at the base interval and drives the root ticker |
+| `TickEvent` | `core_event.py` | Immutable timing snapshot of one tick (`seq`, `fired_at`, `wall_time`) |
+| `TickHub` | `core_hub.py` | Tick dispatch center; itself a `Ticker`, nestable and registrable into an upper hub |
+| `Ticker` | `core_ticker.py` | Timer leaf that declares `tick_period` and provides `should_tick()` / `on_tick()` / `start()` / `stop()` / `handle_exception()` |
 
-> Although `validate_tick_period()` is defined in `core_handler.py`, it is not re-exported by the package-level `__init__.py`; import it from `celestialflow.ticker.core_handler` when needed.
+> `ensure_tick_period()` is defined in `core_ticker.py` but is not re-exported by the package-level `__init__.py`; import it from `celestialflow.ticker.core_ticker` when needed.
 
 ## Class Relationships
 
@@ -32,28 +38,28 @@ __all__ = [
 classDiagram
     class TickEvent {
         +int seq
-        +float interval
-        +float scheduled_at
         +float fired_at
         +float wall_time
-        +float drift
-        +int skipped
     }
 
-    class TickHandler {
+    class Ticker {
         +int tick_period
         +should_tick(event) bool
         +set_tick_period(tick_period) None
         +on_tick(event) None
+        +start() None
+        +stop() None
         +handle_exception(exception) None
     }
 
     class TickHub {
-        +add_handler(handler) None
+        +add_ticker(ticker) None
+        +remove_ticker(ticker) None
+        +find(ticker_type) Ticker
         +on_tick(event) None
     }
 
-    class Ticker {
+    class TickClock {
         +start() None
         +stop() None
         +is_running() bool
@@ -61,10 +67,10 @@ classDiagram
         +set_interval(interval) None
     }
 
-    TickHandler <|-- TickHub
-    Ticker --> TickHandler : drives the root handler
-    TickHub o-- TickHandler : holds sub-handlers
-    Ticker ..> TickEvent : creates one per tick
+    Ticker <|-- TickHub
+    TickClock --> Ticker : drives the root ticker
+    TickHub o-- Ticker : holds sub-tickers
+    TickClock ..> TickEvent : creates one per tick
     TickHub ..> TickEvent : forwards
 ```
 
@@ -73,7 +79,7 @@ classDiagram
 ```mermaid
 flowchart LR
     subgraph Time["time source"]
-        T["Ticker<br/>background daemon thread<br/>base interval interval"]
+        C["TickClock<br/>background daemon thread<br/>base interval interval"]
     end
 
     subgraph Dispatch["dispatch layer"]
@@ -81,31 +87,31 @@ flowchart LR
         H2["nested TickHub<br/>can scale further"]
     end
 
-    subgraph Handlers["business handlers"]
-        S["PushSnapshotHandler<br/>tick_period=1"]
-        I["InjectionHandler<br/>tick_period=5"]
-        C["custom TickHandler"]
+    subgraph Leaves["leaf tickers"]
+        S["SnapshotTicker<br/>tick_period=1"]
+        I["InjectionTicker<br/>tick_period=5"]
+        C2["custom Ticker"]
     end
 
-    T -->|TickEvent| H
+    C -->|TickEvent| H
     H --> H2
     H --> S
     H --> I
-    H2 --> C
+    H2 --> C2
 ```
 
-`Ticker` knows only one root handler; `TickHub` is responsible for broadcasting. A handler can be either a leaf or another `TickHub`, forming a tree-shaped tick dispatch structure.
+`TickClock` knows only one root ticker; `TickHub` is responsible for broadcasting. A leaf ticker can be attached to the root hub or to any nested hub, forming a tree-shaped tick dispatch structure.
 
 ## Tick Scaling
 
-All handlers share the same `Ticker.interval` base interval, but each declares "run once every how many ticks" through `tick_period`:
+All tickers share the base interval of the same `TickClock`, but each declares "run once every how many ticks" through `tick_period`:
 
 ```text
-actual period = Ticker.interval × handler.tick_period
+actual period = TickClock.interval × ticker.tick_period
 ```
 
-| `Ticker.interval` | `tick_period` | Actual Period | Hit `seq` |
-|:-----------------:|:-------------:|:--------:|:------------:|
+| `interval` | `tick_period` | Actual Period | Hit `seq` |
+|:----------:|:-------------:|:--------:|:------------:|
 | 1.0 seconds | 1 | 1 second | 1, 2, 3, 4, … |
 | 1.0 seconds | 2 | 2 seconds | 1, 3, 5, 7, … |
 | 1.0 seconds | 5 | 5 seconds | 1, 6, 11, 16, … |
@@ -115,15 +121,15 @@ actual period = Ticker.interval × handler.tick_period
 
 ## Usage Example
 
-The example below starts a ticker with a base interval of 0.1 seconds and lets two handlers run every tick and every 2 ticks respectively. The example finishes in about 0.5 seconds:
+The example below starts a clock with a base interval of 0.1 seconds and lets two tickers run every tick and every 2 ticks respectively. The example finishes in about 0.5 seconds:
 
 ```python
 import time
 
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickClock, TickEvent, TickHub, Ticker
 
 
-class RecordingHandler(TickHandler):
+class CountingTicker(Ticker):
     def __init__(self, name: str, tick_period: int = 1) -> None:
         self.name = name
         self.tick_period = tick_period
@@ -131,19 +137,19 @@ class RecordingHandler(TickHandler):
 
     def on_tick(self, event: TickEvent) -> None:
         self.hits.append(event.seq)
-        print(f"{self.name}: seq={event.seq}, skipped={event.skipped}")
+        print(f"{self.name}: seq={event.seq}")
 
 
 hub = TickHub()
-every = RecordingHandler("every", tick_period=1)
-every_other = RecordingHandler("every-other", tick_period=2)
-hub.add_handler(every)
-hub.add_handler(every_other)
+every = CountingTicker("every", tick_period=1)
+every_other = CountingTicker("every-other", tick_period=2)
+hub.add_ticker(every)
+hub.add_ticker(every_other)
 
-ticker = Ticker(0.1, hub, name="demo-ticker")
-ticker.start()
+clock = TickClock(0.1, hub, name="demo-clock")
+clock.start()
 time.sleep(0.55)
-ticker.stop()
+clock.stop()
 
 print("every:", every.hits)
 print("every-other:", every_other.hits)
@@ -152,14 +158,14 @@ print("every-other:", every_other.hits)
 Possible output (the exact tick count depends on scheduling):
 
 ```text
-every: seq=1, skipped=0
-every-other: seq=1, skipped=0
-every: seq=2, skipped=0
-every: seq=3, skipped=0
-every-other: seq=3, skipped=0
-every: seq=4, skipped=0
-every: seq=5, skipped=0
-every-other: seq=5, skipped=0
+every: seq=1
+every-other: seq=1
+every: seq=2
+every: seq=3
+every-other: seq=3
+every: seq=4
+every: seq=5
+every-other: seq=5
 every: [1, 2, 3, 4, 5]
 every-other: [1, 3, 5]
 ```
@@ -168,15 +174,16 @@ every-other: [1, 3, 5]
 
 | File | Key Content |
 |------|---------|
-| [`core_event.py`](./core_event.md) | Meaning of the seven `TickEvent` fields, the difference between monotonic and wall-clock time |
-| [`core_handler.py`](./core_handler.md) | Filter formula, runtime speed adjustment, and exception handling contract of `TickHandler` |
-| [`core_hub.py`](./core_hub.md) | Registration, cycle detection, copy-on-write, per-handler exception isolation |
-| [`core_ticker.py`](./core_ticker.md) | Background loop, scheduled-time anchoring, skipping instead of catching up, start/stop semantics |
+| [`core_clock.py`](./core_clock.md) | Background clock thread, scheduled-time anchoring, no catch-up on skipped ticks, start/stop semantics |
+| [`core_event.py`](./core_event.md) | Meaning of the three `TickEvent` fields, the difference between monotonic and wall-clock time |
+| [`core_hub.py`](./core_hub.md) | Registration/unregistration, cycle detection, copy-on-write, nesting, and per-ticker exception isolation |
+| [`core_ticker.py`](./core_ticker.md) | Filter formula, runtime speed adjustment, resource lifecycle hooks, exception handling contract |
 
 ## Notes
 
-1. **Handlers run serially**: within one tick, all hit handlers execute inline in registration order in the `Ticker` background thread; a slow handler delays subsequent ticks, so for asynchronous decoupling implement the handler as "write queue + independent consumer".
-2. **No catch-up**: when a tick's processing overruns and several periods are missed, `Ticker` only records the missed count in `TickEvent.skipped` and then re-anchors from the current moment; it never back-fills bursts.
-3. **Exception isolation has two layers**: an exception thrown by a handler's `on_tick()` is handed to its own `handle_exception()`; if that raises again, it is handed to the `handle_exception()` of the root handler (usually `TickHub`) as the final fallback.
-4. **Independent of observer**: `ticker` does not depend on `observer` / `funnel`; objects such as `PushSnapshotHandler` that inherit both base classes are composed where used.
-5. **Exported at the package root**: `Ticker` / `TickEvent` / `TickHandler` / `TickHub` are also re-exported by `celestialflow/__init__.py`, so you can use `from celestialflow import Ticker` directly.
+1. **Single time source**: only `TickClock` produces ticks; neither `TickHub` nor `Ticker` holds a thread or keeps time on its own.
+2. **Nestable**: a hub can serve as the root of the clock or be registered into another hub; cyclic references are rejected.
+3. **Serial execution**: within one tick, all hit tickers execute inline in the clock thread in registration order; a slow ticker delays subsequent ticks, so work should be written into a queue when asynchronous decoupling is needed.
+4. **No catch-up**: when processing overruns and several periods are missed, the clock only advances the scheduled anchor and never back-fills bursts of ticks.
+5. **Exception isolation has two layers**: an exception thrown by a ticker's `on_tick()` is handed to its own `handle_exception()`; if that raises again, it is handed to the owning hub; only a final failure causes the clock to print a traceback and continue.
+6. **Re-exported at the package root**: `TickClock` / `TickEvent` / `TickHub` / `Ticker` are also re-exported by `celestialflow/__init__.py`, so you can use `from celestialflow import TickClock, Ticker` directly; `DEFAULT_TICK_INTERVAL` is exported only from `celestialflow.ticker`.

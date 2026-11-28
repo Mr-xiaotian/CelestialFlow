@@ -1,10 +1,12 @@
 # bench/bench_graph_mode.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
-Compare the task graph execution performance of complex DAGs under different combinations of `graph_mode` (`serial` / `thread` / `async`) and `execution_mode` (`serial` / `thread` / `async`). Uses the framework's built-in `benchmark_graph` tool for a 3×3 matrix comparison.
+Compare the task graph execution performance of 4 groups of DAG scenarios (`bench_graph_0` ~ `bench_graph_3`) under different combinations of `graph_mode` (`serial` / `thread` / `async`) and `execution_mode` (`serial` / `thread` / `async`). Uses the framework's built-in `benchmark_graph` tool for a 3×3 matrix comparison.
+
+Among them, `bench_graph_3` additionally mixes `TaskSplitter` / `TaskRouter` / `TaskExecutor`, covering the "split → route → branch execution" topology.
 
 ## Test Content
 
@@ -26,11 +28,23 @@ Compare the task graph execution performance of complex DAGs under different com
 - **Tasks**: Pure computation (add one, multiply by two), testing framework scheduling throughput upper limit
 - **Input**: `range(10_000)` injected directly into `NodeA` (not expanded via Splitter)
 
+### `bench_graph_3`
+- **Structure**: 4-node DAG, `NodeA` (`TaskSplitter`) → `NodeB` (`TaskRouter`) → `NodeEven` / `NodeOdd` (both `TaskExecutor`)
+- **Tasks**:
+  - `split_pair(x)` splits a single integer into `[x, x + 1]`
+  - `route_by_parity(x)` returns `{"NodeEven": x}` or `{"NodeOdd": x}` according to parity
+  - `NodeEven` executes `add_one`, `NodeOdd` executes `multiply_two`
+- **Input**: `range(5_000)` injected into `NodeA`; after Splitter expansion there are about 10,000 tasks in total downstream, and each one hits only one branch
+- **Execution modes**: The four nodes of the sync graph all use the default `execution_mode="serial"`; the four nodes of the async graph all explicitly use `execution_mode="async"` (the functions are also async versions), and `TaskGraph("bench_graph_3_async", graph_mode="async")`
+- **Observer/Reporting**: Not enabled
+- This scenario is the only one using `TaskSplitter` / `TaskRouter`, mainly measuring the framework cost of "split overhead + routing dispatch + branch execution"
+
 ## Key Configuration
 
 - `benchmark_graph` internally iterates over combinations of `graph_mode` (`serial` / `thread` / `async`) and `execution_mode` (`serial` / `thread` / `async`), for a total of **9 combinations**
-- Synchronous node templates are passed in via `graph`, and asynchronous node templates via `async_graph`; `benchmark_graph` selects the appropriate template by column
-- When the combination is `serial/thread + async`, the benchmark function calls the synchronous graph entry in a background thread to avoid conflicting with its own event loop
+- Synchronous node templates are passed in via `sync_graph`, and asynchronous node templates via `async_graph`; `benchmark_graph` selects the template by the `execution_mode` column (the `async` column uses `async_graph`, the other columns use `sync_graph`)
+- When the combination is `serial/thread + async`, the benchmark function calls the synchronous graph entry in a background thread via `asyncio.to_thread` to avoid conflicting with its own event loop
+- The sync graph and async graph of `bench_graph_3` share the same topology but use different template nodes: the sync graph template uses sync functions with `serial` execution mode for all four nodes, while the async graph template uses async functions with `async` execution mode (`benchmark_graph` still calls `set_node_execution_mode()` on the cloned graph according to the `execution_mode` column). It therefore compares "sync template" vs "async template" across the 3×3 combinations, rather than mixing two execution modes within the same graph
 
 ## Potential Issues
 
@@ -56,6 +70,7 @@ async def main_async() -> None:
     # await bench_graph_0()
     # await bench_graph_1()
     await bench_graph_2()
+    # await bench_graph_3()
 
 if __name__ == "__main__":
     asyncio.run(main_async())
@@ -65,8 +80,10 @@ if __name__ == "__main__":
 
 ```python
 # bench_graph_2 default input is range(10_000); can be reduced for quick validation
-# Modify the input range inside the function
-inputs = range(1_000)  # Change to 1000 tasks, quick validation
+# Modify input_tasks inside the corresponding bench_graph_* function
+input_tasks = {
+    "NodeA": range(1_000),  # Change to 1000 tasks, quick validation
+}
 ```
 
 ### Modifying Worker Count
@@ -74,8 +91,9 @@ inputs = range(1_000)  # Change to 1000 tasks, quick validation
 The default worker count for each scenario can be directly adjusted in the code:
 
 ```python
-# Inside bench_graph_0
-max_workers = 4   # Reduce concurrent workers
+# Inside bench_graph_0, directly change the constructor arguments of each TaskExecutor
+node1 = TaskExecutor("NodeA", fibonacci, max_workers=4, max_retries=1)
+# Lowering max_workers (for example to 2) reduces concurrent workers
 ```
 
 Run after modification:
@@ -222,7 +240,7 @@ Note: `process` mode has been deprecated; bench data retained only.
 - `serial + serial` remains the optimal solution, indicating that for small pure-computation tasks, direct function call overhead is the lowest
 - `execution_mode=thread` introduces thread pool submission and synchronization overhead, so it is overall slower than `serial`
 - `execution_mode=async` is the slowest, again because coroutine creation and scheduling cost cannot be amortized by I/O waiting
-- This scenario contains `TaskSplitter`, which is always fixed to `execution_mode="serial"`; therefore, this set of data is a "mixed mode with Splitter as the serial entry" benchmark, not a strict uniform execution mode for all nodes
+- This scenario contains `TaskSplitter`, which at that time only allowed serial execution; therefore, this set of data is a "mixed mode with Splitter as the serial entry" benchmark, not all nodes strictly switching to the same execution mode (that restriction has since been lifted, and `bench_graph_3` already uses an async Splitter)
 
 #### Round summary
 
@@ -271,7 +289,7 @@ Note: `process` mode has been deprecated; bench data retained only.
 
 - This round, `thread + serial` (2.96s) is the fastest combination, while `serial + serial` (4.59s) is slower; this is inconsistent with the historical trend of `serial+serial` dominating (1.10s / 2.65s), presumably due to system load or CPU frequency fluctuations, requiring a rerun for confirmation
 - `execution_mode=async` is still the slowest (5.69–6.82s); the coroutine-scheduling-overhead conclusion for pure computation scenarios remains stable
-- This scenario contains `TaskSplitter`, always fixed to `execution_mode="serial"`, so the `thread`/`async` columns only apply to the downstream A/B/C
+- This scenario contains `TaskSplitter`, which at that time only allowed serial execution, so the `thread`/`async` columns only take effect for the downstream A/B/C (the current `TaskSplitter` already supports `thread` / `async`, see `bench_graph_3`)
 
 #### Round summary
 
@@ -284,7 +302,7 @@ Note: `process` mode has been deprecated; bench data retained only.
 ### 2026/09/19 — Re-run after node refactor + removing Splitter from bench_graph_2 (Windows)
 
 > Environment: Windows, Python 3.14.3, Reporter **not enabled**
-> Source changes (the state at the time of this run; some APIs were adjusted again afterwards): `stage` → `node` rename; busy time changed from estimation to measurement (`metrics.begin_task/end_task`); `node.snapshot` → `node.get_snapshot` (the snapshot capability later moved to `PushSnapshotHandler` in `reporter`, and nodes/graphs no longer provide that method); reporter merged structure+analysis into `graph_meta`
+> Source changes (the state at the time of this run; some APIs were adjusted again afterwards): `stage` → `node` rename; busy time changed from estimation to measurement (`metrics.begin_task/end_task`); `node.snapshot` → `node.get_snapshot` (the snapshot capability later moved to `reporter`, and is now periodically projected by `SnapshotTicker` with `PushObserver` additionally pushing the final state on `GraphEndEvent`); reporter merged structure+analysis into `graph_meta`
 > Script changes: `bench_graph_2` removed `TaskSplitter`, changed to a 3-node DAG that injects `range(10_000)` directly into `NodeA`
 
 #### `bench_graph_0` — 4-node DAG, CPU+I/O mixed, 7 tasks
@@ -322,7 +340,7 @@ Note: `process` mode has been deprecated; bench data retained only.
 
 - Overall speedup after removing `TaskSplitter`: the `serial` column drops from the previous round's 4.59/2.96/3.05s to 2.79/2.61/2.58s
 - The pattern returns cleanly: `serial` execution (~2.6–2.8s) < `thread` (~3.1–3.3s) < `async` (~4.7–5.8s)
-- Removing Splitter also eliminated two things: the overhead of 10,000 expansion enqueues, and the repeated warning `TaskSplitter only accepts execution_mode='serial'`
+- Removing Splitter also eliminated two things: the overhead of 10,000 expansion enqueues, and the repeated warning `TaskSplitter only accepts execution_mode='serial'` at that time (that restriction has since been lifted)
 - The previous round's anomaly of "`thread+serial` overtaking `serial+serial`" has disappeared, supporting that it was more likely environmental noise
 - `graph_mode` still has little impact; the bottleneck is task scheduling inside nodes
 
@@ -334,7 +352,17 @@ Note: `process` mode has been deprecated; bench data retained only.
 
 > This round's environment (Windows) is not directly comparable column-by-column to the 2026/08/17 (macOS) data; the differences from 2026/08/31 (Windows) mainly come from the source refactor and the script's removal of Splitter.
 
+### `bench_graph_3` — No measured data yet
+
+> This scenario was introduced with the 2026/11/18 update of `bench/bench_graph_mode.py`, and there is currently no corresponding measured record in the repository. Do not mix its expected metrics with the data of `bench_graph_2` (3 nodes, 10,000 inputs, no Splitter).
+
+Keep the following points in mind when interpreting this scenario:
+
+- `TaskSplitter` expands 1 input into 2 subtasks, and `TaskRouter` then routes each subtask to exactly one branch, so `NodeEven` / `NodeOdd` each handle about half of the downstream tasks.
+- The `serial` execution column reflects the cost of "split → route → branch execution" all running serially; the `thread` / `async` columns reflect the benefit of node-level concurrency for the branch nodes as well as the split/route nodes.
+- Compared with `bench_graph_2`, this scenario has less pure computation, more nodes, and more cross-node messages, so the absolute timings in the matrix are determined mainly by scheduling and message passing rather than computation.
+
 ## Dependencies
 
-- `celestialflow` (`TaskGraph`, `TaskExecutor`, `benchmark_graph`)
+- `celestialflow` (`TaskGraph`, `TaskExecutor`, `TaskSplitter`, `TaskRouter`, `benchmark_graph`)
 - External Service: no mandatory dependency; a reporting service is only needed when `ReportConfig` is passed explicitly

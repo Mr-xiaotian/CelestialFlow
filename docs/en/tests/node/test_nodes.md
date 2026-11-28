@@ -1,10 +1,10 @@
 # tests/node/test_nodes.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
-Validates the execution, splitting, routing, and skipping behavior of the three concrete node classes `TaskExecutor` / `TaskSplitter` / `TaskRouter` in `celestialflow.node.core_nodes`, covering the serial / thread / async execution modes, replay from sqlite persistence, node initialization constraints, `skip_func` semantics, errors on routing to unknown targets, and bindings staying stable across multiple modes.
+Validates the execution, splitting, routing, and skipping behavior of the three concrete node classes `TaskExecutor` / `TaskSplitter` / `TaskRouter` in `celestialflow.node.core_nodes`, covering the serial / thread / async execution modes, replay from sqlite persistence, node initialization constraints, `skip_func` semantics, errors on routing to unknown targets, and bindings staying stable across multiple modes. It also verifies that when a node runs standalone outside a task graph, its node-local clock drives its own ticker hub.
 
 ## Core Test Objects
 
@@ -14,11 +14,14 @@ Validates the execution, splitting, routing, and skipping behavior of the three 
 | `TaskSplitter` | Class under test | 1→N splitter, validates `downstream_counts`, empty iterable, generator, custom split function |
 | `TaskRouter` | Class under test | Router, `func` returns a `dict[str, Y]` mapping; validates `downstream_counts`, unknown-target failure hints, dispatch by target, and stable bindings across modes |
 | `TaskSkip` (`skip_func` / `handle_task_skip`) | Behavior under test | Skip determination does not invoke the task function, only counts `skipped`, does not consume retries, and can be overridden; the full chain of `task.skip` events and `skipped` lifecycle records |
-| `_insert_records` / `connect_db` / `insert_record` | Utility | Connects via `connect_db` and then writes failure / pending records one by one with `insert_record` (skipping duplicate `event_id`), used by replay tests |
+| `_insert_records` / `connect_db` / `insert_record` | Utility | Connects via `connect_db` and then writes failure / pending records one by one with `insert_record` (skipping duplicate `input_event_id`), used by replay tests |
 | `load_task_error_records` / `load_task_result_records` | Utility | Reads task-error / task-result pairs from sqlite to assert lifecycle persistence results |
 | `lifecycle_db_of` | Utility (`conftest`) | Finds the `LifecycleObserver` from a node's or task graph's hub and returns its `db_path`, for querying sqlite directly |
 | `build_result_dict` | Utility | Aggregates `get_success_pairs` and `get_error_pairs` into `{task: result_or_error_str}` |
 | `_counts` | Utility | Retrieves `NodeMetrics` via `metrics_of(node).get_node_metrics(name)` and maps it into a dictionary with the six keys `tasks_input` / `tasks_succeeded` / `tasks_failed` / `tasks_skipped` / `tasks_processed` / `tasks_pending` |
+| `_patch_fast_clock` | Utility (`monkeypatch`) | Replaces `TickClock` in the `core_run` module with a factory using a fixed 0.01-second base period, so that multiple beats can be observed within a short task |
+| `_RecordingTicker` | Test `Ticker` subclass | Records `event.seq` in `on_tick(event)`, used to assert that beats were actually triggered |
+| `TestNodeTickers` | Case class | Covers the ticker hub and local clock assembly when a node runs standalone |
 
 ## Key Test Scenarios
 
@@ -78,6 +81,23 @@ Validates the execution, splitting, routing, and skipping behavior of the three 
 | `test_router_dispatch_targets_receive_own_payload` | When one routing returns multiple targets, each downstream receives its own payload rather than the router input |
 | `test_router_binding_survives_mode_switch` | The binding established by `connect_to` remains stable after switching `execution_mode` |
 
+### `TestNodeTickers` — Beat Driving When Running Standalone (1 case)
+
+| Case | Coverage Goal |
+|------|---------|
+| `test_node_ticker_ticks_when_run_standalone` | When a node runs directly via `node.run([1])` without going through a task graph, the local `TickClock` assembled by `run_local_resources` should drive the node's `TickHub`, so that the registered `_RecordingTicker` fires at least once (`ticker.seqs` is non-empty); meanwhile `node.get_tickers().find(_RecordingTicker)` still returns that registered instance |
+
+```mermaid
+flowchart LR
+    Run[node.run] --> Res[run_local_resources]
+    Res --> Clock[TickClock 0.01s<br/>injected by monkeypatch]
+    Clock --> Hub[node tickers: TickHub]
+    Hub --> T[_RecordingTicker.on_tick]
+    T --> Seq[record event.seq]
+```
+
+> The base period is replaced via `monkeypatch.setattr(core_run, "TickClock", ...)`, which only affects the clock construction inside `run_local_resources`; `_RecordingTicker` does not override `tick_period`, so it defaults to 1 and fires on every beat, recording `event.seq`.
+
 ## Key Data Flow
 
 ```mermaid
@@ -125,7 +145,8 @@ flowchart LR
 | `TestTaskSkip` | 9 | No skipping by default, serial/thread/async skipping, skipping does not consume retries, `set_skip_func(None)`, signature validation, overridden handler, `task.skip` events and lifecycle records |
 | `TestTaskSplitter` | 5 | Default parameters, graph integration, empty iterable, generator, custom split function |
 | `TestTaskRouter` | 6 | Default parameters, `func` returns mapping, graph integration, unknown target error, payload-based dispatch, bindings stable across modes |
-| **Total** | **36** | |
+| `TestNodeTickers` | 1 | A node's own ticker hub is driven by the local clock when the node runs standalone |
+| **Total** | **37** | |
 
 ## How to Run
 
@@ -147,6 +168,9 @@ pytest tests/node/test_nodes.py -k "TestTaskRouter" -v
 
 # sqlite replay cases only
 pytest tests/node/test_nodes.py -k "restore_db" -v
+
+# Node ticker cases only
+pytest tests/node/test_nodes.py -k "NodeTickers" -v
 ```
 
 ## Performance Reference
@@ -157,13 +181,15 @@ pytest tests/node/test_nodes.py -k "restore_db" -v
 | `TestTaskSkip` | < 1.0s (includes lifecycle sqlite writes) |
 | `TestTaskSplitter` | < 1.0s |
 | `TestTaskRouter` | < 1.0s |
+| `TestNodeTickers` | < 0.5s (the task function `sleep(0.1)` ensures at least one 0.01s beat during the run) |
 
 ## Notes
 
-- The `test_restore_db*` cases write to sqlite through this file's `_insert_records` helper: it first establishes a connection with `connect_db`, then calls `insert_record` one by one (skipping when a duplicate `event_id` triggers `sqlite3.IntegrityError`), and finally calls `commit()` and closes the connection in one go; the record's `node` field is the node name.
+- The `test_restore_db*` cases write to sqlite through this file's `_insert_records` helper: it first establishes a connection with `connect_db`, then calls `insert_record` one by one (skipping when a duplicate `input_event_id` triggers `sqlite3.IntegrityError`), and finally calls `commit()` and closes the connection in one go; the record's `node` field is the node name.
 - `test_graph_run_node_reads_lifecycle_through_nested_hub` verifies the nested injection of the graph runtime's `ObserverHub`: after the graph-level `LifecycleObserver` is registered via `graph.add_observer(...)`, a node can find it recursively through `observers.find(LifecycleObserver)`, thereby reading the success results back.
-- `test_skip_full_chain` injects a minimal event client via `executor.set_ctree(ctree)`, asserts that `CTreeEvent.TASK_SKIP` appears 2 times, and directly queries the `records` table to confirm the status sequence is `skipped / success / skipped`.
+- `test_skip_full_chain` injects a minimal event client via `executor.set_ctree(ctree)`, asserts that `CTreeEvent.TASK_SKIP` appears 2 times, and directly queries the `status` table to confirm the status sequence is `skipped / success / skipped`.
 - `test_router_unknown_target_fails_with_hint` asserts the unknown-target failure via `load_task_error_records` and `get_node_metrics(...).failed / processed`; the error message contains `Unknown target: <name>` and the list of allowed targets, rather than raising an exception at the router layer.
 - `test_router_binding_survives_mode_switch` and `test_connect_to_binding_survives_execution_mode_switch` (see `test_node.md`) are both regression tests covering the semantics of bindings staying stable across multiple modes.
+- `test_node_ticker_ticks_when_run_standalone` relies on `run_local_resources` creating and starting a `TickClock` during `node.run(...)`, and releasing it in the reverse order `clock → tickers → observers` on exit; the case uses a short `time.sleep(0.1)` task to create a sufficient run window, and asserts after the run that the node's `TickHub.find(...)` still retrieves the previously registered ticker.
 - Async cases require the `pytest-asyncio` plugin (the project is already configured with `pytest.mark.asyncio`).
-- The related implementation is at `src/celestialflow/node/core_nodes.py` and `src/celestialflow/persist/util_sqlite.py`.
+- The related implementation is at `src/celestialflow/node/core_nodes.py` (`TaskExecutor` / `TaskSplitter` / `TaskRouter`), `src/celestialflow/node/core_node.py` (`skip_func` and `handle_task_skip`), `src/celestialflow/node/core_dispatch.py` (the skip determination in the dispatch loop), and `src/celestialflow/persist/util_sqlite.py` (replay read helpers).

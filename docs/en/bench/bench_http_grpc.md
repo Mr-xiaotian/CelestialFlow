@@ -1,6 +1,6 @@
 # bench/bench_http_grpc.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
@@ -17,7 +17,15 @@ Quantitatively compare the performance overhead of the CelestialTree event track
 All three scenarios share the same graph structure:
 
 ```python
-task_splitter = TaskSplitter("splitter")
+from typing import Any
+
+from celestialflow import TaskChain, TaskSplitter, TaskExecutor
+
+
+def no_op(n: Any) -> Any:
+    return n
+
+task_splitter = TaskSplitter("splitter", no_op)
 process_node = TaskExecutor(
     "ProcessNoOp", no_op, execution_mode="thread", max_workers=50
 )
@@ -25,14 +33,14 @@ chain = TaskChain("bench_xxx", [task_splitter, process_node])
 ```
 
 - **Graph structure**: Simple chain of `TaskSplitter → TaskExecutor`
-- **Tasks**: `no_op` identity function, input is `{"splitter": [range(int(1e4))]}`
+- **Tasks**: `no_op` identity function, input is `{"splitter": [range(10_000)]}`
 - **Config**: `TaskSplitter` uses the default `execution_mode="serial"` (serial expansion); `TaskExecutor` explicitly sets `execution_mode="thread"`, `max_workers=50`
 - **Timing**: `start_perf = time.perf_counter()` before `chain.run()`, `end_time = time.perf_counter()` after it, then `print(f"{scenario name}: {end_time - start_perf}")` directly, with no multi-round statistics
 
 ## Key Configuration
 
 - `ctree_host`, `ctree_http_port`, `ctree_grpc_port` are read from `.env` via `load_dotenv()`, with defaults `127.0.0.1`, `7777`, `7778` respectively
-- `bench_no_ctree` keeps a commented-out line `# chain.set_ctree(False)`, which is currently not enabled
+- `bench_no_ctree` does not call `chain.set_ctree()` at all, so each node in the graph keeps the `LocalEventClient` it had at initialization
 
 ## Potential Issues
 
@@ -90,7 +98,7 @@ def main():
 
 ### Adjusting Task Scale
 
-Expanded from `range(1e4)` by `TaskSplitter`; can be modified larger or smaller:
+Expanded from `range(10_000)` by `TaskSplitter`; can be modified larger or smaller:
 
 ```python
 # Quick validation (few tasks)

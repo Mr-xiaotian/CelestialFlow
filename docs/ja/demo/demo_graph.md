@@ -1,6 +1,6 @@
 # demo/demo_graph.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
@@ -89,5 +89,4 @@ Extract → Normalize/Enrich → Load の順に実行され、各タスク関数
 
 - `celestialflow`（`TaskGraph`、`TaskExecutor`）
 - `demo_utils`（`extract_record`、`transform_normalize`、`transform_enrich`、`load_record`、`async_double`、`async_to_str`）
-- `python-dotenv`
-- `celestialtree`（モジュールレベルの `import`。存在しない場合スクリプトは起動できない。`graph.set_ctree(...)` はデフォルトでコメントアウトされており、サーバー側は必須ではない）
+- Python 標準ライブラリ：`asyncio`、`typing`

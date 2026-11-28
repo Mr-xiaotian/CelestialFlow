@@ -1,8 +1,8 @@
 # src/celestialflow/runtime/util_errors.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
-TaskErrors モジュールは CelestialFlow フレームワークで使用される完全な例外クラス体系を定義します。
+`runtime/util_errors.py` は CelestialFlow フレームワークで使用される完全な例外クラス体系を定義します。
 
 ## 例外階層
 
@@ -204,6 +204,26 @@ class NodeNotFoundError(GraphStructureError):
     pass
 ```
 
+### InvalidStructureError
+
+無効なグラフ構造入力（空のノードリスト、空のグリッド、行ごとの長さ不一致、ノード数不足など）。`graph/core_structure.py` の定義済み構造クラスが構築時に送出します：
+
+| 構造 | 発生条件 |
+|------|----------|
+| `TaskChain` | `nodes` が空 |
+| `TaskCross` | `layers` が空、または空のレイヤーを含む |
+| `TaskGrid` | `grid` が空、先頭行が空、または各行の長さが不一致 |
+| `TaskLoop` | `nodes` が空 |
+| `TaskWheel` | `ring` が空 |
+| `TaskComplete` | `nodes` が 2 個未満 |
+
+```python
+class InvalidStructureError(GraphStructureError):
+    """無効なグラフ構造入力（空のノードリスト、空のグリッド、行ごとの長さ不一致、ノード数不足など）"""
+
+    pass
+```
+
 ## 実行時例外（RuntimeStateError）
 
 ### RuntimeStateError
@@ -294,7 +314,7 @@ class UnconsumedError(CelestialFlowError):
     pass
 ```
 
-`TaskGraph._finish_start()` の後処理フェーズで全ノードを走査し `drain_task_queue()` を呼び出した結果、キューの残余タスクが検出された場合、それらは `UnconsumedError` としてマークされ、観測者 `LifecycleInlet` / `LifecycleSpout` を介して日付別に整理された lifecycle sqlite データベースに永続化されます。
+`TaskGraph._finish_start()` の後処理フェーズで全ノードを走査し `drain_task_queue()` を呼び出した結果、キューの残余タスクが検出された場合、それらは `UnconsumedError` としてマークされ、観測者 `LifecycleObserver`（内部では `LifecycleInlet` → `LifecycleSpout` を経て永続化）を介して日付別に整理された lifecycle sqlite データベースに永続化されます。
 
 ### TerminationMergeError
 

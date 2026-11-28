@@ -1,6 +1,6 @@
 # demo/demo_funnel.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
@@ -105,8 +105,6 @@ Handled records: 3
 - フレームワーク内での典型的な着地例を知りたい場合は、以下を参照：
   - `persist` 内の `LogSpout` / `LogInlet`（`logs/` ディレクトリに書き込み）
   - `persist` 内の `LifecycleSpout` / `LifecycleInlet`（SQLite ライフサイクルライブラリに書き込み）
-
-> **歴史的変更の説明**：旧バージョンには `FailSpout` / `FailInlet` や `SuccessSpout` などの独立したパイプラインが存在していたが、現在のソースコードにはこれらのクラスは残っていない。成功/失敗タスクのレコードは、`persist` 配下の SQLite lifecycle ライブラリに基づく spout が担うようになった。
 
 ## 依存関係
 

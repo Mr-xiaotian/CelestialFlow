@@ -1,19 +1,20 @@
 # tests/runtime/test_format.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
-`celestialflow.runtime.util_format` の `format_repr` と `format_table` の2つのフォーマット関数を検証し、文字列の短縮表現とテーブルレンダリング出力の正確性を確認します。
+`celestialflow.runtime.util_format` の `format_repr` と `format_table` の2つのフォーマット関数を検証し、文字列の短縮表現とテーブルレンダリング出力の正確性、およびテーブル入力の次元検証による拒否挙動を確認します。
 
 ## コアテスト対象
 - `format_repr`: 長い文字列を「先頭 2/3 + ... + 末尾 1/3」ルールで切り詰め、特殊文字をエスケープします。
-- `format_table`: 2次元データを枠線付き ASCII テーブルにレンダリングし、カスタムの行/列名、埋め値、配置をサポートします。
+- `format_table`: 2次元データを枠線付き ASCII テーブルにレンダリングし、カスタムの行/列名、埋め値、配置をサポートします；不正なテーブル入力は `ConfigurationError` を送出します。
+- `ConfigurationError`: 1次元入力や文字列行など、2次元テーブルでないデータに対して統一的に送出されるカスタム設定例外。
 
 ## テストカバレッジマトリクス
 
 | テストクラス | ケース数 | カバレッジ目標 |
 |--------|--------|---------|
-| `TestUtilFormat` | 9 | `format_repr`（切り詰めなし/あり/境界/エスケープ）；`format_table`（空データ/基本/カスタム名/埋め値/配置） |
+| `TestUtilFormat` | 11 | `format_repr`（切り詰めなし/あり/境界/エスケープ）；`format_table`（空データ/基本/カスタム名/埋め値/配置/1次元データ拒否/文字列行拒否） |
 
 ## 主要テストシナリオ
 
@@ -29,18 +30,27 @@
 3. **カスタム名**: `row_names` と `column_names` パラメータで行/列ラベルのカスタマイズをサポート。
 4. **埋め値**: 行の長さが一致しない場合、不足セルは `fill_value` で埋められる。
 5. **配置**: `align="left"` と `align="right"` で列の配置を制御できる。
+6. **1次元データの拒否** (`test_format_table_rejects_one_dimensional_data`): `format_table([1, 2, 3])` の各要素はイテラブルな行ではなく整数であるため、`ConfigurationError` を送出し、メッセージが `"2D list"` にマッチする。
+7. **文字列行の拒否** (`test_format_table_rejects_string_rows`): `format_table(["ab", "cd"])` の文字列行は文字テーブルに分解されるべきではなく、`ConfigurationError` を送出し、メッセージが `"non-string iterable"` にマッチする。
+
+## テストの重点と主要アサーション
+- **フォーマット契約**: 正常経路では各フォーマット関数の完全な出力文字列を直接比較し、断片だけを検査しないことで、枠線、列幅、内側パディング、配置方向がずれないことを保証します。
+- **切り詰め境界**: `max_length <= 0` またはテキストが長すぎない場合はそのまま返す；切り詰め結果の長さは `max_length + 3` を超えない（`max_length=30` のときは 33）。
+- **エスケープ順序**: バックスラッシュと改行を先にエスケープしてから切り詰め、アサーションはエスケープ後のリテラルを比較します。
+- **入力次元の検証**: 空リストは「テーブルデータが空」の分岐へ進む；1次元データと文字列行はレンダリング前に拒否され、統一的に `ConfigurationError` を送出することで、スカラー / 文字を誤って2次元テーブルとして扱うのを防ぎます。
+- **不揃いな行は依然として許容**: 行の長さが一致しないことはエラーではなく、`fill_value` で補完されます（`test_format_table_fill_value` 参照）。そのためテストには「次元不一致でエラー」というケースは存在しません。
 
 ## 実行方法
 
 ```bash
 # すべて実行
-pytest tests/runtime/test_format.py -v
+uv run pytest tests/runtime/test_format.py -v
 
 # format_repr テストのみ
-pytest tests/runtime/test_format.py -k "repr" -v
+uv run pytest tests/runtime/test_format.py -k "repr" -v
 
 # format_table テストのみ
-pytest tests/runtime/test_format.py -k "table" -v
+uv run pytest tests/runtime/test_format.py -k "table" -v
 ```
 
 ## パフォーマンス参考
@@ -55,6 +65,8 @@ pytest tests/runtime/test_format.py -k "table" -v
 - `format_table` の第1列は行番号列で固定されており（ヘッダーは `index_header` で指定し、デフォルトは `#`）、デフォルトでは行インデックスが入ります。`row_names` でこの列のラベルを上書きできます。
 - `format_table` の `align` は `"center"`（実装上の第 3 の配置関数）もサポートしますが、テストは `"left"` と `"right"` のみをカバーします。
 - 列の配置は、ヘッダーとデータの内側パディングの方向を制御することで実現されます。
+- 入力検証は列数の計算前に行われます：各行は `str` / `bytes` ではない `Iterable` でなければならず、検証通過後にリストへ変換されます；検証失敗時は `ConfigurationError` を送出し、エラーメッセージにはそれぞれ `"2D list"` と `"non-string iterable"` のキー断片が含まれます。
+- 検証が要求するのは「各行がイテラブルであること」のみで、各行の長さが等しいことは要求しません；`max_cols` は最長行を取り、短い行は `zip_longest` の段階で `fill_value` により補完されます。
 
 ## 注意事項
 - テストコードは `tests/runtime/test_format.py` にあり、対応する実装は `src/celestialflow/runtime/util_format.py` にあります。

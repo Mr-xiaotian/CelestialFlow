@@ -1,10 +1,10 @@
 # tests/observer/test_observer.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
-Validates the unified event model in `celestialflow.observer` (the `Event` base class + `Observer.on_event(event)`), the observer distribution center `ObserverHub` (including `find()` lookup), and the contract between the built-in `PrintObserver` and running nodes / task graphs (`TaskExecutor` / `TaskGraph` / `TaskChain`): ensuring that all kinds of events in the task execution lifecycle are correctly delivered to observers, that the hub isolates exceptions from individual observers, and that graph-level observers receive all node events as well as the graph start / end events.
+Validates the unified event model in `celestialflow.observer` (the `Event` base class + `Observer.on_event(event)`), the observer distribution center `ObserverHub` (including `find()` lookup), and the contract between the built-in `PrintObserver` and running nodes / task graphs (`TaskExecutor` / `TaskGraph` / `TaskChain`): ensuring that all kinds of events in the task execution lifecycle are correctly delivered to observers, that the hub isolates exceptions from individual observers, and that graph-level observers receive all node events as well as the graph start / end events. The tests also verify the lineage semantics of `TaskInputEvent.parent_ids`: an empty tuple for external injection, and the upstream success event ID for upstream delivery.
 
 ## Core Test Objects
 
@@ -33,14 +33,14 @@ Validates the unified event model in `celestialflow.observer` (the `Event` base 
 
 | Case | Coverage Target |
 |------|---------|
-| `test_observer_receives_full_lifecycle` | Serial execution of 3 tasks: 1 `NodeStartEvent`, 3 `TaskInputEvent`, 3 `TaskSuccessEvent`, 1 `NodeEndEvent`; external input has `from_node is None`; `NodeEndEvent` is the last event received |
+| `test_observer_receives_full_lifecycle` | Serial execution of 3 tasks: 1 `NodeStartEvent`, 3 `TaskInputEvent`, 3 `TaskSuccessEvent`, 1 `NodeEndEvent`; external input has `from_node is None` and `parent_ids == ()`; `NodeEndEvent` is the last event received |
 | `test_task_success_event_carries_payload_and_ids` | `TaskSuccessEvent` carries `task` / `result` / `node`, and `success_id > task_id` |
 | `test_print_observer` | `PrintObserver("PrintObserverTest")` outputs `[PrintObserverTest] start` / `finish`, with `total=3` / `succeeded=2` / `failed=1` |
 | `test_observer_with_errors` | Of 3 tasks, 2 succeed and 1 fails; the `TaskSuccessEvent` / `TaskFailEvent` counts are accurate |
 | `test_observer_receives_skip_callback` | With `skip_func=lambda x: x == 0`, 1 `TaskSkipEvent` is received |
 | `test_no_observer_works` | The executor runs normally without an attached observer, and `metrics_of(executor).get_node_metrics(name).succeeded == 3` |
 | `test_multiple_observers` | Two observers receive the same events at the same time |
-| `test_task_input_reports_upstream_source` | Tasks dispatched by an upstream node in a task graph trigger `TaskInputEvent` with `node == "down"` and `from_node == "up"` |
+| `test_task_input_reports_upstream_source` | A task dispatched by an upstream node in a task graph triggers `TaskInputEvent` with `node == "down"` and `from_node == "up"`; the `parent_ids` of each upstream delivery has length 1, and its only element is exactly one of the `TaskSuccessEvent.success_id`s of node `up`; both the number of `up` success events and the number of upstream deliveries are 2 |
 
 ### `TestExtendedObserver` — Retry and Termination Signals
 
@@ -72,7 +72,7 @@ Validates the unified event model in `celestialflow.observer` (the `Event` base 
 | `test_graph_hub_is_injected_as_object` | The hub object itself is injected: graph-level observers registered after `run` also take effect; the case verifies this by manually triggering `node.observers.on_event(TaskSuccessEvent(...))` |
 | `test_run_async_injects_graph_observers` | The `run_async` path also completes graph-level observer injection |
 | `test_graph_observer_receives_graph_events` | 1 `GraphStartEvent` and 1 `GraphEndEvent` are received; the start event carries `graph` / `graph_mode` / `is_dag` / `nodes` / `edges` / `source_nodes` / `node_meta`, where `node_meta["only"]["class_name"] == "TaskExecutor"` |
-| `test_structure_supports_graph_observer` | Structure classes such as `TaskChain` also support graph-level observers |
+| `test_structure_supports_graph_observer` | The structure class `TaskChain` also supports graph-level observers |
 | `test_graph_rejects_cycle_between_graph_and_node_hub` | After registering a node hub into the graph hub, injection during `graph.run()` raises `ConfigurationError` due to the cyclic reference |
 
 ## Event Distribution and Lookup Flow
@@ -107,7 +107,7 @@ sequenceDiagram
 - **Unified entry point**: All events are distributed via `on_event(event)`, and observers handle concrete event types with `match`; there are no longer per-event callback methods.
 - **Event ordering**: `NodeStartEvent` comes first and `NodeEndEvent` last; node-local observers run before graph-level observers.
 - **Payload and IDs**: Success events carry the task, the result, and independent `task_id` / `success_id` (incrementing).
-- **Cause tracing**: Tasks dispatched upstream identify their source node via `TaskInputEvent.from_node`.
+- **Cause tracing**: Tasks dispatched upstream identify their source node via `TaskInputEvent.from_node`, and preserve event lineage via `parent_ids` (the tuple of upstream success event IDs); for direct external injection, `from_node is None` and `parent_ids == ()`.
 - **Hub exception isolation**: An exception thrown by a single observer (including `handle_exception` itself throwing) does not affect the other observers and does not interrupt distribution.
 - **Lookup semantics**: `find()` prefers the current level, follows registration order, recurses into nested hubs, and matches with `isinstance`.
 - **Cycle protection**: Observer hubs reject registrations that would form cyclic references.

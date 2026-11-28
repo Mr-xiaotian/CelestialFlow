@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_metrics.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 `core_metrics.py` は**グラフレベル指標観測者** `MetricsObserver` を定義します。これは「書き込みモデル」と「読み取り専用ビュー」の 2 つの役割を同時に担います：観測者としてイベントから各ノードのカウント、状態、実行開始時間を書き込み、読み取り専用ビューを通じて不変の `NodeMetrics` スナップショットを公開します。
 
@@ -79,8 +79,8 @@ print(single.input_total if single is not None else None)
 
 ## ノード / 組み立てとの関係
 
-- `BaseTaskNode` はカウントと `TaskMetrics` を**自力では保持しません**。ノードカウントは `MetricsObserver` がイベントに基づいて一元的に維持します。
-- 組み立てフェーズ（`assembly/core_run.py`）の `run_graph_resources` / `run_node_resources` が `MetricsObserver` を作成して観測者 hub に登録し、その読み取り専用ビューを `LogObserver` とスナップショットハンドラに横断的に提供します。
+- `BaseTaskNode` はカウントを自力では保持せず、ノードカウントは `MetricsObserver` がイベントに基づいて一元的に維持します。
+- 組み立てフェーズ（`assembly/core_run.py`）の `run_local_resources` / `run_reporting_resources` が `MetricsObserver` を作成して観測者 hub に登録し、その読み取り専用ビューを `LogObserver` とスナップショット ticker / `PushObserver` に横断的に提供します。
 
 ## 注意事項
 

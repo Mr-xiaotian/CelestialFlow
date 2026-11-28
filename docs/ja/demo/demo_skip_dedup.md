@@ -1,6 +1,6 @@
 # demo/demo_skip_dedup.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 ## 目標
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ## 主要な実装
 
-- **`_metrics_of(target)`**：実行オブジェクトの `ObserverHub`（`target.observers._snapshot()`）から `MetricsObserver` を検索して返す。グラフ/ノード自身はもはや `metrics` フィールドを保持しない。見つからない場合は `RuntimeError` を送出する。
+- **`_metrics_of(target)`**：`target.observers.find(MetricsObserver)` を呼び出し、オブザーバーハブから `MetricsObserver` を検索して返す。グラフ/ノード自身は `metrics` フィールドを保持しない。見つからない場合は `RuntimeError` を送出する。
 - **`split_with_duplicates(n)`**：1 つのタスクを `[{"id": n, "part": "x"}, {"id": n, "part": "y"}, {"id": n + 1, "part": "x"}]` に分割し、意図的に重複 `id` を生成する。
 - **`record_part(task)`**：子タスクを `f"#{task['id']}:{task['part']}"` に整形する。
 

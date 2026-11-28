@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_event.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 `core_event.py` は観測者体系における**すべてのイベント型**を定義します。これらは `Observer.on_event()` の引数として、タスク / ノード / タスクグラフのライフサイクルにおけるさまざまな変化を記述します。すべてのイベントは統一基底クラス `Event` を継承し、かつ `frozen=True, slots=True` の読み取り専用 `dataclass` です。
 
@@ -45,17 +45,17 @@ classDiagram
 |------|------|----------|
 | `NodeStartEvent` | `node`、`execution_mode`、`max_workers`、`start_time` | ノード起動 |
 | `NodeEndEvent` | `node`、`execution_mode`、`max_workers`、`elapsed`、`end_time` | ノード終了 |
-| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`from_node` | タスクがノードの入力キューに入る |
+| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`parent_ids`、`from_node` | タスクがノードの入力キューに入る |
 | `TaskSuccessEvent` | `node`、`task`、`task_repr`、`result`、`result_repr`、`elapsed`、`task_id`、`success_id` | タスクの成功処理 |
 | `TaskFailEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`error_id` | タスクの最終失敗 |
 | `TaskSkipEvent` | `node`、`task`、`task_repr`、`task_id`、`skip_id` | タスクのスキップ |
-| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`retry_times` | タスク失敗だがリトライをトリガー |
+| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`retry_times`、`retry_id` | タスク失敗だがリトライをトリガー |
 | `TerminationInputEvent` | `node`、`termination_id` | 終了シグナルが入力キューに入る |
 | `TerminationMergeEvent` | `node`、`parent_ids`、`termination_id` | 複数ソースの終了シグナルがマージされる |
 | `GraphStartEvent` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | タスクグラフ起動 |
 | `GraphEndEvent` | `graph`、`end_time`、`elapsed` | タスクグラフ終了 |
 
-`TaskInputEvent.from_node` は唯一デフォルト値（`None`）を持つフィールドで、それ以外のフィールドはすべて必須です。
+`TaskInputEvent` の `parent_ids`（デフォルト `()`）と `from_node`（デフォルト `None`）はデフォルト値を持つ唯一のフィールドで、それ以外のフィールドはすべて必須です。
 
 ## フィールドの説明
 
@@ -68,13 +68,14 @@ classDiagram
 
 - `input_id`：現在の入力イベント ID。
 - `task_id`：タスク入力イベント ID（`TaskInputEvent.input_id` と対応）。
-- `success_id` / `error_id` / `skip_id`：成功 / エラー / スキップイベントそれぞれのイベント ID。
+- `success_id` / `error_id` / `skip_id` / `retry_id`：成功 / エラー / スキップ / リトライイベントそれぞれのイベント ID。
 - `termination_id`：終了シグナルイベント ID。
-- `parent_ids`：マージに参加した終了シグナルイベント ID のリスト（`list[int]`）。
+- `parent_ids`：親イベント ID のリスト。`TaskInputEvent.parent_ids` は `tuple[int, ...]` で、この入力イベントの上流イベントを記録します；`TerminationMergeEvent.parent_ids` は `list[int]` で、マージに参加した各終了シグナルイベント ID を記録します。
 
-### タスクの発生源
+### タスクの発生源とイベントの血縁
 
 - `from_node`：上流の発生源ノード名。`None` は外部から直接注入されたことを表します。このフィールドは `MetricsObserver` が外部注入と上流配信を区別する根拠であり、`LogObserver` もログ内のソース表記（`"external"`）を決めるために使用します。
+- `parent_ids`（`TaskInputEvent`）：上流イベントの血縁。外部から直接注入された場合は空タプル；上流ノードが配信した場合は `TaskExecutor` / `TaskSplitter` / `TaskRouter` が `(result_id,)` を設定します。これはそのタスクを生成した result イベント ID です。`LifecycleObserver` はこれを SQLite の `event_parents` テーブルに書き込み、`events` イベント台帳とともにタスクのイベントチェーンを復元します。
 
 ### ライフサイクルタイムスタンプ
 

@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_event.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `core_event.py` defines **all event types** in the observer system. They serve as the input parameters of `Observer.on_event()`, describing the various changes of the task / node / task graph lifecycle. All events inherit from the unified base class `Event` and are read-only `dataclass`es with `frozen=True, slots=True`.
 
@@ -45,17 +45,17 @@ classDiagram
 |------|------|----------|
 | `NodeStartEvent` | `node`, `execution_mode`, `max_workers`, `start_time` | Node starts |
 | `NodeEndEvent` | `node`, `execution_mode`, `max_workers`, `elapsed`, `end_time` | Node ends |
-| `TaskInputEvent` | `node`, `task`, `task_repr`, `input_id`, `from_node` | A task enters the node's input queue |
+| `TaskInputEvent` | `node`, `task`, `task_repr`, `input_id`, `parent_ids`, `from_node` | A task enters the node's input queue |
 | `TaskSuccessEvent` | `node`, `task`, `task_repr`, `result`, `result_repr`, `elapsed`, `task_id`, `success_id` | A task is processed successfully |
 | `TaskFailEvent` | `node`, `task`, `task_repr`, `exception`, `task_id`, `error_id` | A task finally fails |
 | `TaskSkipEvent` | `node`, `task`, `task_repr`, `task_id`, `skip_id` | A task is skipped |
-| `TaskRetryEvent` | `node`, `task`, `task_repr`, `exception`, `task_id`, `retry_times` | A task fails but triggers a retry |
+| `TaskRetryEvent` | `node`, `task`, `task_repr`, `exception`, `task_id`, `retry_times`, `retry_id` | A task fails but triggers a retry |
 | `TerminationInputEvent` | `node`, `termination_id` | A termination signal enters the input queue |
 | `TerminationMergeEvent` | `node`, `parent_ids`, `termination_id` | Multiple termination signals are merged |
 | `GraphStartEvent` | `graph`, `graph_mode`, `start_time`, `is_dag`, `nodes`, `edges`, `source_nodes`, `node_meta` | Task graph starts |
 | `GraphEndEvent` | `graph`, `end_time`, `elapsed` | Task graph ends |
 
-`TaskInputEvent.from_node` is the only field with a default value (`None`); all other fields are required.
+`TaskInputEvent`'s `parent_ids` (default `()`) and `from_node` (default `None`) are the only fields with default values; all other fields are required.
 
 ## Field Descriptions
 
@@ -68,13 +68,14 @@ classDiagram
 
 - `input_id`: the current input event ID.
 - `task_id`: the task input event ID (corresponding to `TaskInputEvent.input_id`).
-- `success_id` / `error_id` / `skip_id`: the event IDs of the success / error / skip events respectively.
+- `success_id` / `error_id` / `skip_id` / `retry_id`: the event IDs of the success / error / skip / retry events respectively.
 - `termination_id`: the termination-signal event ID.
-- `parent_ids`: the list of termination-signal event IDs participating in the merge (`list[int]`).
+- `parent_ids`: the list of parent event IDs. `TaskInputEvent.parent_ids` is `tuple[int, ...]`, recording the upstream events of that input event; `TerminationMergeEvent.parent_ids` is `list[int]`, recording the termination-signal event IDs participating in the merge.
 
-### Task Source
+### Task Source and Event Lineage
 
-- `from_node`: the upstream source node name; `None` indicates external direct injection. This field is the basis on which `MetricsObserver` distinguishes external injection from upstream delivery, and `LogObserver` also uses it to decide the source text in logs (`"external"`).
+- `from_node`: the upstream source node name; `None` indicates direct external injection. This field is the basis on which `MetricsObserver` distinguishes external injection from upstream delivery, and `LogObserver` also uses it to decide the source text in logs (`"external"`).
+- `parent_ids` (`TaskInputEvent`): upstream event lineage. It is an empty tuple for direct external injection; when delivered by an upstream node, `TaskExecutor` / `TaskSplitter` / `TaskRouter` fill in `(result_id,)`, i.e. the result event ID that produced the task. `LifecycleObserver` writes it into the `event_parents` table of SQLite, restoring the task event chain together with the `events` event ledger.
 
 ### Lifecycle Timestamps
 

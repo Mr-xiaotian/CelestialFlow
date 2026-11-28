@@ -1,6 +1,6 @@
 # tests/ テスト概要
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 説明
 
@@ -32,16 +32,16 @@
 
 | ドキュメント | 説明 |
 |------|------|
-| `assembly/test_run.md` | `run_graph_resources` / `run_node_resources` のリソースアセンブリ、オブザーバーの起動 / 停止、`db_path` の産出 |
+| `assembly/test_run.md` | `run_reporting_resources` / `run_local_resources` のリソースアセンブリ、オブザーバーと ticker の起動 / 停止順序 |
 | `benchmark/test_benchmark.md` / `test_clone.md` | `benchmark_graph` / `benchmark_executor` のベンチマークテストと clone ツールのテスト |
 | `funnel/test_inlet.md` / `test_spout.md` | `BaseInlet.send` / `BaseSpout` の起動 / 停止と冪等性に関するテスト |
 | `graph/test_graph.md` など | `TaskGraph`、タスク注入、トポロジ解析、構造エクスポートに関するテスト |
 | `node/test_dispatch.md` など | `TaskDispatch` のリトライ / 終了マージ、`TaskExecutor` / `TaskSplitter` / `TaskRouter` に関するテスト |
-| `observer/test_observer.md` / `test_metrics.md` | `Event` 基底クラス、`on_event` 統一エントリ、`ObserverHub.find` と指標オブザーバーに関するテスト |
+| `observer/test_observer.md` / `test_metrics.md` / `test_hub_lifecycle.md` | `Event` 基底クラス、`on_event` 統一エントリ、`ObserverHub.find`、指標オブザーバー、および観測者 hub の `start` / `stop` ライフサイクルテスト |
 | `persist/test_lifecycle.md` など | ライフサイクル記録（dataclass）、ログ、レンダリング、sqlite ユーティリティに関するテスト |
 | `reporter/test_inject.md` など | リモート注入、プッシュ、状態スナップショットに関するテスト |
 | `runtime/test_envelope.md` など | キュー、エンベロープ、例外、ログレベル、型などの基本ランタイムテスト |
-| `ticker/test_ticker.md` など | タイマーループ、ハンドラの位相、hub のファンアウトに関するテスト |
+| `ticker/test_ticker.md` など | `TickClock` 時間ソース、`Ticker` の周期フィルタ、`TickHub` のファンアウト / ネスト、起動 / 停止ライフサイクルのテスト |
 
 ## 使用方法
 

@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/__init__.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 The Runtime module provides the core infrastructure of the CelestialFlow task runtime, including runtime configuration (`ReportConfig`), task envelopes (Envelope), queues (Queue), and other components.
 
@@ -82,7 +82,7 @@ from celestialflow.runtime import (
 
 ### External Relationships
 - **With Graph Module**: The `report` argument of `TaskGraph.run()` / `run_async()` / `restore_db()` is typed as `ReportConfig`; `TaskGraph` uses `TaskInQueue`/`TaskOutQueue` as inter-node communication pipes
-- **With Assembly Module**: `run_graph_resources()` decides whether to assemble remote reporting resources based on whether `report` is `None`
+- **With Assembly Module**: based on whether `report` is `None`, `TaskGraph._run_resources()` calls `run_local_resources()` (local) or `run_reporting_resources()` (reporting) to assemble runtime resources
 - **With Node Module**: Node objects read and send data using `TaskEnvelope`, `TaskInQueue`/`TaskOutQueue`, and read the read-only metric view via `MetricsView` from `util_types`
 - **With Package Root**: `celestialflow/__init__.py` re-exports `ReportConfig` (`from celestialflow import ReportConfig`)
 

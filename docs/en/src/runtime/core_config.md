@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/core_config.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 `runtime/core_config.py` defines the runtime configuration types **explicitly passed in by the run entry points**. It does not read the host project's `pyproject.toml` — whether reporting is enabled and where it reports are entirely decided by the caller.
 
@@ -16,7 +16,7 @@ flowchart LR
         D["DEFAULT_REPORT_URL<br/>default report URL"]
         R["ReportConfig<br/>frozen + slots"]
     end
-    R -->|"report=object"| ON["Enable remote reporting<br/>PushSpout / PushInlet / Ticker"]
+    R -->|"report=object"| ON["Enable remote reporting<br/>PushObserver / SnapshotTicker / InjectionTicker"]
     R -->|"report=None"| OFF["Disable reporting<br/>local lifecycle / log only"]
     D -.->|"url default value"| R
 ```
@@ -47,7 +47,7 @@ Characteristics:
 
 - **`frozen=True`**: Cannot be assigned after construction, so the configuration object can safely be shared across multiple run entry points
 - **`slots=True`**: Adding attributes dynamically is not allowed
-- **`__post_init__` performs validation and normalization**, so an illegal URL raises **at construction time** rather than after runtime resources (`PushSpout`, `Ticker`) have started
+- **`__post_init__` performs validation and normalization**, so an illegal URL raises **at construction time** rather than after runtime resources (`PushObserver`, `TickClock`) have started
 
 ### Validation Rules
 
@@ -70,8 +70,8 @@ The `report` argument of the run entry points (`TaskGraph.run()` / `run_async()`
 
 | `report` value | Behavior |
 |---------------|------|
-| A `ReportConfig(...)` instance | Enable remote reporting: creates `PushSpout`, `PushInlet`, `PushSnapshotHandler`, `InjectionHandler`, and `Ticker`; pushes status snapshots to `report.url` per tick and pulls injected tasks from the remote side |
-| `None` (default) | Assembles only the local `MetricsObserver` / `LifecycleSpout` / `LogSpout`, without issuing any network request |
+| A `ReportConfig(...)` instance | Enable remote reporting: assembles `PushObserver`, and registers `SnapshotTicker` / `InjectionTicker` into the graph-level tick hub, driven by `TickClock` according to `interval`; pushes status snapshots to `report.url` per tick and pulls injected tasks from the remote side |
+| `None` (default) | Assembles only the local `MetricsObserver` / `LifecycleObserver` / `LogObserver` and the clock, without issuing any network request |
 
 Since the default value is `None`, **not passing `report` means reporting is disabled**; there is no implicit behavior such as "reporting starts automatically once a URL is configured".
 

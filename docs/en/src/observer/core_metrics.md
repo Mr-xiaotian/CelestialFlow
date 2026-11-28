@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_metrics.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `core_metrics.py` defines the **graph-level metrics observer** `MetricsObserver`. It simultaneously plays the two roles of "write model" and "read-only view": as an observer it writes each node's counts, status, and run start time from events, and it exposes an immutable `NodeMetrics` snapshot through a read-only view.
 
@@ -79,8 +79,8 @@ print(single.input_total if single is not None else None)
 
 ## Relationship with Node / Assembly
 
-- `BaseTaskNode` **no longer** holds counts and `TaskMetrics` itself; node counts are uniformly maintained by `MetricsObserver` based on events.
-- During assembly (`assembly/core_run.py`), `run_graph_resources` / `run_node_resources` create a `MetricsObserver` and register it into the observer hub; its read-only view is cross-provided to `LogObserver` and the snapshot handler for use.
+- `BaseTaskNode` does not hold counts itself; node counts are uniformly maintained by `MetricsObserver` based on events.
+- During assembly (`assembly/core_run.py`), `run_local_resources` / `run_reporting_resources` create a `MetricsObserver` and register it into the observer hub; its read-only view is cross-provided to `LogObserver` and the snapshot ticker / `PushObserver` for use.
 
 ## Notes
 

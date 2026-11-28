@@ -1,10 +1,10 @@
 # tests/node/test_nodes.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
-`celestialflow.node.core_nodes` 内の 3 つの具象ノードクラス `TaskExecutor` / `TaskSplitter` / `TaskRouter` の実行・分割・ルーティング・スキップ挙動を検証します。直列 / スレッド / 非同期の 3 つの実行モード、sqlite からの永続化リプレイ、ノード初期化制約、`skip_func` の意味論、ルーティングの未知 target エラー、および紐付けが複数モードで安定することをカバーします。
+`celestialflow.node.core_nodes` 内の 3 つの具象ノードクラス `TaskExecutor` / `TaskSplitter` / `TaskRouter` の実行・分割・ルーティング・スキップ挙動を検証します。直列 / スレッド / 非同期の 3 つの実行モード、sqlite からの永続化リプレイ、ノード初期化制約、`skip_func` の意味論、ルーティングの未知 target エラー、および紐付けが複数モードで安定することをカバーします。同時に、ノードがタスクグラフから離れて単独で実行される場合に、ノードローカルのクロックが自身の ticker hub を駆動することを検証します。
 
 ## コアテスト対象
 
@@ -14,11 +14,14 @@
 | `TaskSplitter` | 被テスト対象 | 1→N スプリッタ。`downstream_counts`、空イテラブル、ジェネレータ、カスタム分割関数を検証 |
 | `TaskRouter` | 被テスト対象 | ルータ。`func` は `dict[str, Y]` マッピングを返す；`downstream_counts`、未知 target 失敗のヒント、target 別配送、紐付けのモード横断的な安定を検証 |
 | `TaskSkip`（`skip_func` / `handle_task_skip`） | 被テスト挙動 | スキップ判定がタスク関数を呼び出さず、`skipped` のみを計上し、リトライを消費せず、上書き可能であること；`task.skip` イベントと `skipped` ライフサイクル記録の完全なチェーン |
-| `_insert_records` / `connect_db` / `insert_record` | ユーティリティ | `connect_db` で接続した後に `insert_record` を 1 件ずつ呼び出して failed / pending レコードを書き込み（重複する `event_id` はスキップ）、リプレイテストに使用 |
+| `_insert_records` / `connect_db` / `insert_record` | ユーティリティ | `connect_db` で接続した後に `insert_record` を 1 件ずつ呼び出して failed / pending レコードを書き込み（重複する `input_event_id` はスキップ）、リプレイテストに使用 |
 | `load_task_error_records` / `load_task_result_records` | ユーティリティ | sqlite 内の task-error / task-result ペアを読み取り、ライフサイクル永続化の結果をアサートする |
 | `lifecycle_db_of` | ユーティリティ（`conftest`） | ノードまたはタスクグラフの hub から `LifecycleObserver` を探し、その `db_path` を返して sqlite を直接クエリできるようにする |
 | `build_result_dict` | ユーティリティ | `get_success_pairs` と `get_error_pairs` を集約して `{task: result_or_error_str}` を構築 |
 | `_counts` | ユーティリティ | `metrics_of(node).get_node_metrics(name)` で `NodeMetrics` を取得し、`tasks_input` / `tasks_succeeded` / `tasks_failed` / `tasks_skipped` / `tasks_processed` / `tasks_pending` の 6 キーの辞書にマッピングする |
+| `_patch_fast_clock` | ユーティリティ（`monkeypatch`） | `core_run` モジュール内の `TickClock` を固定 0.01 秒基準周期のファクトリに置き換え、短いタスク内で複数回の tick を観測できるようにする |
+| `_RecordingTicker` | テスト用 `Ticker` サブクラス | `on_tick(event)` 内で `event.seq` を記録し、tick が実際にトリガされたことをアサートするために使用 |
+| `TestNodeTickers` | ケースクラス | ノード単独実行時の ticker hub とローカルクロックの組み立てをカバー |
 
 ## 主要テストシナリオ
 
@@ -78,6 +81,23 @@
 | `test_router_dispatch_targets_receive_own_payload` | 1 回のルーティングで複数 target を返す場合、各下流はルータの入力ではなく自身のペイロードを受け取る |
 | `test_router_binding_survives_mode_switch` | `connect_to` が確立した紐付けが `execution_mode` を切り替えても安定する |
 
+### `TestNodeTickers` — 独立実行時の tick 駆動（1 ケース）
+
+| ケース | カバレッジ目標 |
+|------|---------|
+| `test_node_ticker_ticks_when_run_standalone` | ノードがタスクグラフを経由せず直接 `node.run([1])` を呼ぶとき、`run_local_resources` が組み立てたローカル `TickClock` がノードの `TickHub` を駆動し、登録済みの `_RecordingTicker` が少なくとも 1 回トリガされること（`ticker.seqs` が空でない）；同時に `node.get_tickers().find(_RecordingTicker)` がその登録インスタンスを返すこと |
+
+```mermaid
+flowchart LR
+    Run[node.run] --> Res[run_local_resources]
+    Res --> Clock[TickClock 0.01s<br/>monkeypatch により注入]
+    Clock --> Hub[ノード tickers: TickHub]
+    Hub --> T[_RecordingTicker.on_tick]
+    T --> Seq[event.seq を記録]
+```
+
+> 基準周期は `monkeypatch.setattr(core_run, "TickClock", ...)` で置き換えられ、`run_local_resources` 内部のクロック構築にのみ影響します。`_RecordingTicker` は `tick_period` をオーバーライドしておらず、デフォルト値は 1 であるため、毎 tick でトリガされ `event.seq` を記録します。
+
 ## 主要データフロー
 
 ```mermaid
@@ -125,7 +145,8 @@ flowchart LR
 | `TestTaskSkip` | 9 | デフォルトではスキップしない、直列/スレッド/非同期のスキップ、スキップがリトライを消費しないこと、`set_skip_func(None)`、シグネチャ検証、handler の上書き、`task.skip` イベントと lifecycle 記録 |
 | `TestTaskSplitter` | 5 | デフォルトパラメータ、グラフ統合、空イテラブル、ジェネレータ、カスタム分割関数 |
 | `TestTaskRouter` | 6 | デフォルトパラメータ、`func` の返すマッピング、グラフ統合、未知 target エラー、ペイロード別配送、紐付けのモード横断的な安定 |
-| **合計** | **36** | |
+| `TestNodeTickers` | 1 | ノード単独実行時にローカルクロックが自身の ticker hub を駆動 |
+| **合計** | **37** | |
 
 ## 実行方法
 
@@ -147,6 +168,9 @@ pytest tests/node/test_nodes.py -k "TestTaskRouter" -v
 
 # sqlite リプレイケースのみ
 pytest tests/node/test_nodes.py -k "restore_db" -v
+
+# ノード ticker ケースのみ
+pytest tests/node/test_nodes.py -k "NodeTickers" -v
 ```
 
 ## パフォーマンス参考
@@ -157,13 +181,15 @@ pytest tests/node/test_nodes.py -k "restore_db" -v
 | `TestTaskSkip` | < 1.0s（lifecycle の sqlite 書き込みを含む） |
 | `TestTaskSplitter` | < 1.0s |
 | `TestTaskRouter` | < 1.0s |
+| `TestNodeTickers` | < 0.5s（タスク関数 `sleep(0.1)` により実行期間中に少なくとも 1 回の 0.01s tick をカバー） |
 
 ## 注意事項
 
-- `test_restore_db*` ケースは本ファイルの `_insert_records` 補助関数で sqlite に書き込みます。まず `connect_db` で接続を確立し、次に `insert_record` を 1 件ずつ呼び出し（重複する `event_id` で `sqlite3.IntegrityError` が発生した場合はスキップ）、最後にまとめて `commit()` して接続を閉じます。レコードの `node` フィールドはノード名です。
+- `test_restore_db*` ケースは本ファイルの `_insert_records` 補助関数で sqlite に書き込みます。まず `connect_db` で接続を確立し、次に `insert_record` を 1 件ずつ呼び出し（重複する `input_event_id` で `sqlite3.IntegrityError` が発生した場合はスキップ）、最後にまとめて `commit()` して接続を閉じます。レコードの `node` フィールドはノード名です。
 - `test_graph_run_node_reads_lifecycle_through_nested_hub` はグラフ実行時の `ObserverHub` のネスト注入を検証します。グラフレベルの `LifecycleObserver` を `graph.add_observer(...)` で登録すると、ノードは `observers.find(LifecycleObserver)` で再帰的にそれを見つけ、成功結果を読み戻せます。
-- `test_skip_full_chain` は `executor.set_ctree(ctree)` で最小のイベントクライアントを注入し、`CTreeEvent.TASK_SKIP` が 2 回現れることをアサートし、さらに `records` テーブルを直接クエリして状態列が `skipped / success / skipped` であることを確認します。
+- `test_skip_full_chain` は `executor.set_ctree(ctree)` で最小のイベントクライアントを注入し、`CTreeEvent.TASK_SKIP` が 2 回現れることをアサートし、さらに `status` テーブルを直接クエリして状態列が `skipped / success / skipped` であることを確認します。
 - `test_router_unknown_target_fails_with_hint` は `load_task_error_records` と `get_node_metrics(...).failed / processed` で未知 target の失敗をアサートします。エラー message に `Unknown target: <name>` と許可 target の一覧が含まれ、router 層で例外を送出しません。
 - `test_router_binding_survives_mode_switch` と `test_connect_to_binding_survives_execution_mode_switch`（test_node.md 参照）はどちらも回帰テストで、紐付けが複数モードで安定する意味論をカバーします。
+- `test_node_ticker_ticks_when_run_standalone` は `node.run(...)` の間、`run_local_resources` が `TickClock` を作成・起動することを前提とし、終了時には `clock → tickers → observers` の逆順で回収されます。ケースは `time.sleep(0.1)` の短いタスクで十分な実行ウィンドウを作り、実行終了後にノードの `TickHub.find(...)` が先に登録した ticker を引き続き取得できることをアサートします。
 - 非同期ケースには `pytest-asyncio` プラグインが必要です（プロジェクトで `pytest.mark.asyncio` を設定済み）。
-- 関連実装は `src/celestialflow/node/core_nodes.py` と `src/celestialflow/persist/util_sqlite.py` にあります。
+- 関連実装は `src/celestialflow/node/core_nodes.py`（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）、`src/celestialflow/node/core_node.py`（`skip_func` と `handle_task_skip`）、`src/celestialflow/node/core_dispatch.py`（ディスパッチループでのスキップ判定）、`src/celestialflow/persist/util_sqlite.py`（リプレイ読み取り補助関数）にあります。

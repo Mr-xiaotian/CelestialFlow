@@ -1,10 +1,10 @@
 # tests/observer/test_observer.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
-`celestialflow.observer` の統一イベントモデル（`Event` 基底クラス + `Observer.on_event(event)`）、オブザーバー配信センター `ObserverHub`（`find()` 探索を含む）、組み込みの `PrintObserver` と実行ノード / タスクグラフ（`TaskExecutor` / `TaskGraph` / `TaskChain`）の間の契約を検証します。タスク実行ライフサイクルにおける各種イベントがオブザーバーへ正しく届くこと、hub が単一オブザーバーの例外を隔離できること、グラフレベルのオブザーバーが全ノードのイベントとグラフ開始 / 終了イベントを受信できることを確認します。
+`celestialflow.observer` の統一イベントモデル（`Event` 基底クラス + `Observer.on_event(event)`）、オブザーバー配信センター `ObserverHub`（`find()` 探索を含む）、組み込みの `PrintObserver` と実行ノード / タスクグラフ（`TaskExecutor` / `TaskGraph` / `TaskChain`）の間の契約を検証します。タスク実行ライフサイクルにおける各種イベントがオブザーバーへ正しく届くこと、hub が単一オブザーバーの例外を隔離できること、グラフレベルのオブザーバーが全ノードのイベントとグラフ開始 / 終了イベントを受信できることを確認します。テストは同時に `TaskInputEvent.parent_ids` の血縁の意味論も検証します：外部注入では空タプル、上流配信では上流の成功イベント ID を指します。
 
 ## コアテスト対象
 
@@ -33,14 +33,14 @@
 
 | ケース | カバレッジ目標 |
 |------|---------|
-| `test_observer_receives_full_lifecycle` | 直列実行 3 タスク：1 個の `NodeStartEvent`、3 個の `TaskInputEvent`、3 個の `TaskSuccessEvent`、1 個の `NodeEndEvent`；外部入力の `from_node is None`；`NodeEndEvent` が最後に受信されるイベント |
+| `test_observer_receives_full_lifecycle` | 直列実行 3 タスク：1 個の `NodeStartEvent`、3 個の `TaskInputEvent`、3 個の `TaskSuccessEvent`、1 個の `NodeEndEvent`；外部入力の `from_node is None` かつ `parent_ids == ()`；`NodeEndEvent` が最後に受信されるイベント |
 | `test_task_success_event_carries_payload_and_ids` | `TaskSuccessEvent` が `task` / `result` / `node` を保持し、`success_id > task_id` |
 | `test_print_observer` | `PrintObserver("PrintObserverTest")` が `[PrintObserverTest] start` / `finish` を出力し、`total=3` / `succeeded=2` / `failed=1` |
 | `test_observer_with_errors` | 3 タスク中 2 成功 1 失敗、`TaskSuccessEvent` / `TaskFailEvent` のカウントが正確 |
 | `test_observer_receives_skip_callback` | `skip_func=lambda x: x == 0` のとき `TaskSkipEvent` を 1 個受信 |
 | `test_no_observer_works` | オブザーバー未マウントでもエグゼキュータは正常動作し、`metrics_of(executor).get_node_metrics(name).succeeded == 3` |
 | `test_multiple_observers` | 2 つのオブザーバーが同時に同じイベントを受信 |
-| `test_task_input_reports_upstream_source` | タスクグラフで上流が配信したタスクが `TaskInputEvent` をトリガーし、その `node == "down"`、`from_node == "up"` |
+| `test_task_input_reports_upstream_source` | タスクグラフで上流が配信したタスクが `TaskInputEvent` をトリガーし、その `node == "down"`、`from_node == "up"`；各上流配信の `parent_ids` の長さは 1 で、その唯一の要素はちょうど `up` ノードのいずれかの `TaskSuccessEvent.success_id`；`up` の成功イベント数と上流配信数はいずれも 2 |
 
 ### `TestExtendedObserver` — リトライと終了シグナル
 
@@ -107,7 +107,7 @@ sequenceDiagram
 - **統一エントリ**：すべてのイベントは `on_event(event)` 経由で配信され、オブザーバーは `match` で具体的なイベント型ごとに処理する。イベントごとのコールバックメソッドはもはや存在しない。
 - **イベント順序**：`NodeStartEvent` が最初、`NodeEndEvent` が最後；ノードローカルのオブザーバーがグラフレベルオブザーバーより先。
 - **ペイロードと ID**：成功イベントはタスク、結果、独立した `task_id` / `success_id`（増分）を保持。
-- **原因追跡**：上流が配信したタスクは `TaskInputEvent.from_node` でソースノードを識別。
+- **原因追跡**：上流が配信したタスクは `TaskInputEvent.from_node` でソースノードを識別し、さらに `parent_ids`（上流成功イベント ID のタプル）でイベントの血縁を保持する；外部から直接注入する場合は `from_node is None` かつ `parent_ids == ()`。
 - **hub の例外隔離**：単一オブザーバーの例外（`handle_exception` 自身の例外を含む）は残りのオブザーバーに影響せず、配信も中断しない。
 - **探索の意味論**：`find()` は本層優先、登録順、ネストした hub への再帰、`isinstance` マッチを使用。
 - **循環防止**：オブザーバー hub は循環参照を形成する登録を拒否する。

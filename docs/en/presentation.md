@@ -1,6 +1,6 @@
 # CelestialFlow Technical Presentation
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ---
 
@@ -11,7 +11,7 @@
 **Next-Generation Python Task Orchestration Engine**
 
 - Lightweight · Graph-Driven · High-Performance · Observable
-- Version 3.3.1 | Python 3.12+
+- Version 3.3.5 | Python 3.12+
 - Supports DAG / Cyclic Graphs / Distributed Execution / Observable Execution Chain
 
 ---
@@ -43,7 +43,7 @@ Starting from real engineering scenarios — need a task orchestration tool that
 - **Multi-Dimensional Execution Model**: Graph-level (serial/thread/async) × Node-level (serial/thread/async) combinations
 - **External Collaboration Examples**: A regular `TaskExecutor` can interface with Redis / Go Worker and other external systems
 - **Event Provenance**: Integrates CelestialTree, full task lifecycle traceability
-- **Status Reporting Chain**: Exchanges status and control instructions with the `celestialflow-web` service via `PushInlet`/`PushSpout`
+- **Status Reporting Chain**: Exchanges status and control instructions with the `celestialflow-web` service via `PushObserver` (internally `PushInlet` → `PushSpout`) plus `SnapshotTicker` / `InjectionTicker`
 - **Zero Platform Dependency**: `pip install celestialflow`, run in a single line of code
 
 ---
@@ -98,7 +98,7 @@ graph TB
     end
 
     subgraph External Services
-        N[PushInlet / PushSpout]
+        N[PushObserver<br/>PushInlet → PushSpout]
         O[HTTP API]
     end
 
@@ -108,7 +108,7 @@ graph TB
 ```
 
 Notes:
-Top to bottom: User defines graph structure → Framework initializes resources and analysis → Executes per schedule mode → Runtime infrastructure provides queues, metrics, logs → `PushInlet`/`PushSpout` optionally syncs status to external services.
+Top to bottom: User defines graph structure → Framework initializes resources and analysis → Executes per schedule mode → Runtime infrastructure provides queues, metrics, logs → `PushObserver` and the snapshot/injection tickers optionally sync status to external services.
 
 ---
 
@@ -299,14 +299,14 @@ sequenceDiagram
 
 - **CelestialTree**: Hierarchical event tracing system (standalone project `celestialtree`, requires separate installation)
 - **Integration Points**:
-  - `TaskExecutor.set_ctree(ctree_client)` injects an external event client
+  - `TaskGraph.set_ctree(ctree_client)` / `TaskExecutor.set_ctree(ctree_client)` inject an external event client
   - Default uses `LocalEventClient()`, no dependency on CelestialTree service
   - `TaskEnvelope.id` stores CelestialTree event ID
   - `TerminationSignal.id` / `TerminationIdPool.ids` propagates termination events
 
 - **Tracing Granularity**:
   - Each task receives a unique event ID upon encapsulation
-  - Splitter split → child events associated with parent event
+  - Downstream tasks derived by Splitter / Router associate with their input events via `TaskInputEvent.parent_ids`
   - Termination signal merge → event ID pool aggregation
   - Full chain traceable from input to completion
 
@@ -351,7 +351,7 @@ graph LR
 
 - **Log Levels**: `TRACE(0) → DEBUG(10) → SUCCESS(20) → INFO(30) → WARNING(40) → ERROR(50) → CRITICAL(60)`
 
-- **Error Persistence**: SQLite format, includes `node`, `error_type`, `error_message`, `task_json`, `result_json`, `retry_times` and other fields
+- **Error Persistence**: SQLite uses three tables: `status` (current status snapshot) plus `events` / `event_parents` (event ledger and lineage); status records include `node`, `error_type`, `error_message`, `task_json`, `result_json`, `retry_times` and other fields, and distinguish input event identity from current event identity via `input_event_id` / `current_event_id`
 
 - **Error Analysis Tools**: `load_task_error_records()`, `load_task_result_records()`, `load_tasks_grouped_by_node()` read and aggregate failed/succeeded tasks by dimension
 
@@ -392,12 +392,12 @@ CelestialFlowError (base class)
 
 | Layer | Technology | Purpose |
 |----|------|------|
-| Runtime side | `PushInlet`/`PushSpout` | Push graph meta, session shutdown, errors, and status snapshots |
+| Runtime side | `PushObserver` / `PushInlet` / `PushSpout` | `PushObserver` pushes graph meta, session shutdown, errors, and final-state snapshots; `SnapshotTicker` pushes status snapshots periodically; `InjectionTicker` pulls injections |
 | Protocol | HTTP + JSON | Two-way synchronization via push / pull interfaces |
 | Control side | External service | Returns injected tasks and termination signals |
 | Storage side | SQLite + logs | Error records and structured logs still persisted by main repo |
 
-- **Main repo responsibility**: `PushSpout` pushes periodically, `InjectionHandler` pulls injections, `PushSnapshotHandler` projects snapshots
+- **Main repo responsibility**: `PushObserver` uniformly translates and enqueues events, `PushSpout` handles HTTP sending, `SnapshotTicker` provides periodic snapshots, `InjectionTicker` polls task injection
 - **External service responsibility**: Consume status data and provide monitoring interface or console as needed
 
 ---
@@ -412,7 +412,7 @@ CelestialFlowError (base class)
 
 **2. Error Sync**
 - Incrementally push error records based on `event_id`
-- Reuse local fallback sqlite as the error data source
+- Reuse local lifecycle SQLite as the error data source
 
 **3. Task Injection**
 - Pull pending tasks and termination signals from remote service
@@ -432,7 +432,7 @@ CelestialFlowError (base class)
 | Push | `/api/shutdown_session` | Notify session shutdown |
 | Pull | `/api/pull_injection` | Pending injection tasks and termination signals |
 
-- **Main repo no longer includes built-in Web frontend**: Here only defines the sync interfaces actually used by `PushInlet`/`PushSpout`
+- **Main repo no longer includes built-in Web frontend**: Here only defines the sync interfaces actually used by `PushObserver` / `PushInlet` / `PushSpout`
 - **Interface design goal**: Allow external services to freely implement monitoring panels, consoles, or audit systems
 
 ---
@@ -655,7 +655,7 @@ Every design decision has trade-offs. CelestialFlow prioritizes "simple + reliab
   - Spout-Inlet pattern; just implement `_handle_record()` to customize output target
 
 - **Status Reporting Chain Replaceable**
-  - Only constrains `PushInlet`/`PushSpout`'s push / pull protocol
+  - Only constrains the push / pull protocol used by `PushObserver` through `PushInlet` / `PushSpout`
   - External service can evolve independently, not tightly bound to main repo
 
 ---

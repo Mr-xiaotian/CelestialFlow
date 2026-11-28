@@ -1,40 +1,53 @@
 # src/celestialflow/reporter/__init__.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `reporter` is CelestialFlow's **remote reporting and task injection module**. It pushes the framework's internal observation events, metric snapshots, and failure information to a remote service, and pulls tasks and termination signals pending injection from the remote service on each tick.
 
-The module consists of three parts:
+The module consists of four parts:
 
 | File | Role |
 |------|------|
-| [`core_push.py`](./core_push.md) | `PushRecord`, `PushSpout`, `NullPushSpout`, `PushInlet`: event / snapshot → HTTP push records |
-| [`core_snapshot.py`](./core_snapshot.md) | `PushSnapshotHandler`, `to_status_snapshot()`: read metrics per tick and build status snapshots |
-| [`core_inject.py`](./core_inject.md) | `InjectionTarget`, `InjectionHandler`: pull remote injections per tick |
+| [`core_push.py`](./core_push.md) | `PushRecord` and its four record kinds, `PushSpout`, `NullPushSpout`, `PushInlet`, `PushObserver`: event / snapshot → HTTP push |
+| [`core_snapshot.py`](./core_snapshot.md) | `SnapshotSink`, `SnapshotTicker`: read metrics per tick and produce periodic snapshots |
+| [`core_inject.py`](./core_inject.md) | `InjectionTarget`, `InjectionTicker`: pull remote injections per tick |
+| [`util_snapshot.py`](./util_snapshot.md) | `to_status_snapshot()`: a pure projection function from `NodeMetrics` to the status push payload |
 
 ## Exported Symbols
 
 ```python
 __all__ = [
-    "InjectionHandler",
+    "GraphEndRecord",
+    "GraphStartRecord",
     "InjectionTarget",
+    "InjectionTicker",
     "NullPushSpout",
     "PushInlet",
-    "PushSnapshotHandler",
+    "PushObserver",
+    "PushRecord",
     "PushSpout",
+    "SnapshotRecord",
+    "SnapshotTicker",
+    "TaskFailRecord",
 ]
 ```
 
 | Exported Symbol | Source | Description |
 |---------|------|------|
-| `InjectionHandler` | `core_inject.py` | Tick handler that pulls tasks and termination signals from `/api/pull_injection` every 5 ticks |
+| `GraphStartRecord` | `core_push.py` | Graph metadata push record |
+| `GraphEndRecord` | `core_push.py` | Session shutdown record; carries no fields |
+| `TaskFailRecord` | `core_push.py` | Task failure push record |
+| `SnapshotRecord` | `core_push.py` | Graph-level status snapshot push record |
+| `PushRecord` | `core_push.py` | Union type of the four record kinds |
+| `PushSpout` | `core_push.py` | Background-thread spout that calls the corresponding HTTP endpoint by record kind |
+| `NullPushSpout` | `core_push.py` | Null push spout that discards records right after consuming them |
+| `PushInlet` | `core_push.py` | Push record inlet; sends records into the bound spout |
+| `PushObserver` | `core_push.py` | Reporting facade: event / snapshot → record, and manages spout start/stop |
+| `SnapshotTicker` | `core_snapshot.py` | Produces and pushes periodic status snapshots per tick |
 | `InjectionTarget` | `core_inject.py` | Injection target protocol, requiring only `inject_tasks()` and `inject_terminations()` |
-| `NullPushSpout` | `core_push.py` | Null push spout that discards records right after consuming them; useful for tests or placeholders that only care about enqueue semantics |
-| `PushInlet` | `core_push.py` | Observer + inlet that converts events and snapshots into `PushRecord` and enqueues them |
-| `PushSnapshotHandler` | `core_snapshot.py` | Both a tick handler and an observer: pushes snapshots per tick and pushes a final-state snapshot when the graph ends |
-| `PushSpout` | `core_push.py` | Background-thread spout that calls the corresponding HTTP endpoint based on `PushRecord.kind` |
+| `InjectionTicker` | `core_inject.py` | Pulls tasks and termination signals from `/api/pull_injection` per tick |
 
-> Although `PushRecord`, `PushKind`, and `to_status_snapshot()` are defined in `core_*` files, they are not re-exported by the package-level `__init__.py`; import them from the concrete module when needed, for example `from celestialflow.reporter.core_push import PushRecord`.
+> `SnapshotSink` (the protocol in `core_snapshot.py`) and `to_status_snapshot()` (`util_snapshot.py`) are not re-exported by the package-level `__init__.py`; when needed, import them from `celestialflow.reporter.core_snapshot` / `celestialflow.reporter.util_snapshot` respectively.
 
 ## Data Flow
 
@@ -45,14 +58,15 @@ flowchart LR
     end
 
     subgraph Tick["ticker time source"]
-        TK["Ticker<br/>1.0s base interval"]
+        C["TickClock<br/>base interval"]
         HB["TickHub"]
+        ST["SnapshotTicker<br/>tick_period=1"]
+        IT["InjectionTicker<br/>tick_period=5"]
     end
 
     subgraph Rep["reporter"]
-        PI["PushInlet<br/>on_event / push_snapshot"]
-        SH["PushSnapshotHandler<br/>on_tick / on_event"]
-        IH["InjectionHandler<br/>on_tick"]
+        PO["PushObserver<br/>on_event / push_snapshot"]
+        PI["PushInlet"]
         PS["PushSpout<br/>background thread"]
         NS["NullPushSpout<br/>discards records"]
     end
@@ -65,97 +79,102 @@ flowchart LR
         A5["GET /api/pull_injection"]
     end
 
-    E --> PI
-    TK --> HB
-    HB --> SH
-    HB --> IH
-    SH --> PI
+    E --> PO
+    C --> HB
+    HB --> ST
+    HB --> IT
+    ST -->|push_snapshot| PO
+    PO --> PI
     PI --> PS
     PI -.-> NS
     PS --> A1
     PS --> A2
     PS --> A3
     PS --> A4
-    IH --> A5
-    IH -->|tasks / terminations| G["InjectionTarget<br/>usually TaskGraph"]
+    IT --> A5
+    IT -->|tasks / terminations| G["InjectionTarget<br/>usually TaskGraph"]
 ```
+
+On `GraphEndEvent`, `PushObserver` first enqueues the final-state snapshot and then the shutdown notification; periodic snapshots are pushed by `SnapshotTicker` actively calling `push_snapshot()`, and both paths share the same `PushInlet` / `PushSpout`.
 
 ## Endpoint Overview
 
 | Method | Endpoint | Trigger Source | Main Payload |
 |------|------|---------|---------|
-| `POST` | `/api/push_graph_meta` | `PushInlet` receives a `GraphStartEvent` | Session ID, graph name, graph mode, start time, whether DAG, nodes, edges, source nodes, node metadata |
-| `POST` | `/api/push_error` | `PushInlet` receives a `TaskFailEvent` | Session ID, `event_id`, node, task payload, exception type, exception message, timestamp |
-| `POST` | `/api/push_snapshot` | `PushInlet.push_snapshot()` (called per tick by `PushSnapshotHandler`) | Session ID, node status snapshot, send time |
-| `POST` | `/api/shutdown_session` | `PushInlet` receives a `GraphEndEvent` | Session ID only; the server marks the session as finished based on it |
-| `GET` | `/api/pull_injection` | `InjectionHandler.on_tick()` | Query parameter `session_id`; the response contains `tasks` and `terminations` |
+| `POST` | `/api/push_graph_meta` | `GraphStartEvent` → `PushObserver` | Session ID, graph name, graph mode, start time, whether DAG, nodes, edges, source nodes, node metadata |
+| `POST` | `/api/push_error` | `TaskFailEvent` → `PushObserver` | Session ID, `event_id`, node, task payload, exception type, exception message, timestamp |
+| `POST` | `/api/push_snapshot` | Periodic call by `SnapshotTicker`, or final-state supplementary push on `GraphEndEvent` | Session ID, node status snapshot, send time |
+| `POST` | `/api/shutdown_session` | `GraphEndEvent` → `PushObserver` | Session ID only; the server marks the session as finished based on it |
+| `GET` | `/api/pull_injection` | `InjectionTicker.on_tick()` | Query parameter `session_id`; the response contains `tasks` and `terminations` |
 
 ## Usage Example
 
-### Disabling Reporting: Using `NullPushSpout` as a Placeholder
+### Offline Inspection of Push Records
+
+The example below uses the record types and `NullPushSpout` directly and establishes no HTTP session:
 
 ```python
-from celestialflow.observer import GraphEndEvent, GraphStartEvent
-from celestialflow.reporter import NullPushSpout, PushInlet
+from celestialflow.reporter import (
+    GraphStartRecord,
+    NullPushSpout,
+    PushInlet,
+    SnapshotRecord,
+)
 
-spout = NullPushSpout()
+
+class PrintSpout(NullPushSpout):
+    def _handle_record(self, record) -> None:
+        print(type(record).__name__)
+
+
+spout = PrintSpout()
 inlet = PushInlet().bind_spout(spout)
 spout.start()
-
-inlet.on_event(
-    GraphStartEvent(
-        graph="Demo",
-        graph_mode="thread",
-        start_time=0.0,
-        is_dag=True,
-        nodes=["A"],
-        edges={"A": []},
-        source_nodes=["A"],
-        node_meta={"A": {}},
+try:
+    inlet.send(
+        GraphStartRecord(
+            graph="Demo",
+            graph_mode="thread",
+            start_time=0.0,
+            is_dag=True,
+            nodes=["A"],
+            edges={"A": []},
+            source_nodes=["A"],
+            node_meta={"A": {}},
+        )
     )
-)
-inlet.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
-
-spout.stop()
+    inlet.send(SnapshotRecord(snapshot={"A": {"status": 2}}))
+finally:
+    spout.stop()
 ```
 
-`NullPushSpout` does not establish an HTTP session and discards every record, so this example can run offline.
+### Automatic Wiring by the Graph Run Entry
 
-### Automatic Wiring by the Assembly Entry
-
-Production code usually does not need manual assembly: when `report` is not `None`, `assembly.run_graph_resources()` automatically creates and registers `PushInlet`, `PushSpout`, `PushSnapshotHandler`, `InjectionHandler`, and `Ticker`:
+Production code usually does not need manual assembly: `TaskGraph.run(..., report=ReportConfig(...))` creates `PushObserver`, `SnapshotTicker`, and `InjectionTicker` through `assembly.run_reporting_resources()`, and drives the tick hub registered into the graph's own `tickers` with a `TickClock`:
 
 ```python
-from celestialflow.assembly import run_graph_resources
-from celestialflow.observer import ObserverHub
-from celestialflow.runtime import ReportConfig
+from celestialflow import ReportConfig, TaskExecutor, TaskGraph
 
 
-class DemoGraph:
-    def inject_tasks(self, tasks) -> None:
-        print("remote tasks:", tasks)
-
-    def inject_terminations(self, nodes) -> None:
-        print("remote terminations:", list(nodes))
-
-    def run(self, init_tasks) -> None:
-        print("local initial tasks:", init_tasks)
+def double(x: int) -> int:
+    return x * 2
 
 
-graph = DemoGraph()
-init_tasks = {"A": [1, 2, 3]}
+graph = TaskGraph(name="ReportedGraph")
+worker = TaskExecutor("Worker", func=double)
+graph.set_nodes([worker])
 
-with run_graph_resources(
-    ObserverHub(),
-    injection_target=graph,
-    report=ReportConfig("http://127.0.0.1:5005"),
-):
-    graph.run(init_tasks)
+config = ReportConfig("http://127.0.0.1:5005")
+graph.run({worker.get_name(): [1, 2, 3]}, report=config)
 ```
+
+> The example assumes a working reporting service at `127.0.0.1:5005`; a failed single push only prints a traceback and discards the record, without interrupting the graph run. `run_async()` also accepts `report`.
 
 ## Notes
 
 1. **Push failures are not fatal**: the background thread of `PushSpout` catches the push exception of a single record and prints the traceback; that record is discarded and the thread keeps consuming subsequent records.
-2. **The reporting session identifier is opaque**: `assembly` generates `session_id` with `uuid4().hex` and uses it for pushing, shutdown notification, and injection pulling alike; callers need not care about its format.
-3. **Order of snapshots and the shutdown notification**: graph-level assembly registers `PushSnapshotHandler` before `PushInlet`, ensuring that the final-state snapshot triggered by `GraphEndEvent` is enqueued first and `shutdown_session` afterwards.
-4. **Not exported through the package root**: `from celestialflow import PushInlet` fails; import from `celestialflow.reporter` or its concrete submodules.
+2. **The session identifier is opaque**: `assembly` generates `session_id` with `uuid4().hex` and uses it for pushing, shutdown notification, and injection pulling alike; callers need not care about its format.
+3. **Order of the final-state snapshot and the shutdown notification is fixed**: both are enqueued consecutively by the same `PushObserver` on `GraphEndEvent`, so the final-state snapshot is always sent first.
+4. **Injection session is self-managed**: `InjectionTicker` opens the HTTP session in `start()` and closes it in `stop()`; callers need not manage it.
+5. **Not exported through the package root**: `from celestialflow import PushInlet` fails; import from `celestialflow.reporter` or its concrete submodules.
+6. **Graph-level assembly only**: only `run_reporting_resources()` (triggered by a graph run with `report=`) assembles reporting and injection; standalone nodes and graphs without reporting enabled produce no remote communication.

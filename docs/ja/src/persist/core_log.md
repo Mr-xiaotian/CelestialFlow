@@ -1,6 +1,6 @@
 # src/celestialflow/persist/core_log.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 `persist/core_log.py` はスレッドセーフなログシステムを提供し、プロデューサー-コンシューマーパターンによってログを統一的に収集・フォーマットし、`logs/` ディレクトリ下のテキストファイルへ永続化します。
 
@@ -168,7 +168,7 @@ class LogObserver(Observer):
 | `TaskInputEvent` | DEBUG | タスクが入力キューに入ったこととソースを記録（`from_node` が `None` の場合は `external` と表記） |
 | `TaskSuccessEvent` | SUCCESS | タスクの成功完了と結果、経過時間を記録 |
 | `TaskSkipEvent` | SUCCESS | タスクがスキップされたことを記録 |
-| `TaskRetryEvent` | WARNING | タスク失敗だがリトライがトリガーされたことを記録（リトライ済み回数を含む） |
+| `TaskRetryEvent` | WARNING | タスク失敗だがリトライがトリガーされたことを記録（リトライ済み回数と `retry_id` を含む） |
 | `TaskFailEvent` | ERROR | タスク失敗かつリトライ不可能であることを記録（例外メッセージ内の改行は空白に置換） |
 
 #### 終了シグナル (Termination)
@@ -178,7 +178,7 @@ class LogObserver(Observer):
 | `TerminationInputEvent` | DEBUG | 終了シグナル入力を記録 |
 | `TerminationMergeEvent` | TRACE | 終了シグナルのマージを記録（親 ID リストを含む） |
 
-> ログ内のタスクと結果はいずれもイベントが持つ `task_repr` / `result_repr` を使用します；イベント ID は `[task_id->success_id*]` の形式で末尾に付され、ctree イベントとの関連付けが容易になります。
+> ログ内のタスクと結果はいずれもイベントが持つ `task_repr` / `result_repr` を使用します。各ログの末尾にはイベント ID が付され、ctree イベントとの関連付けが容易になります。形式はイベントによって異なります：入力 `[input_id*]`；成功 / 失敗 / スキップ `[task_id->result_id*]`；リトライ `[task_id*->retry_id]`；終了シグナル入力 `[termination_id*]`；終了シグナルマージ `[parent_ids->termination_id*]`。
 
 ## 使用例
 
@@ -199,7 +199,7 @@ finally:
 print(log.log_path)  # logs/flow_log(2026-11-13).log
 ```
 
-実際の使用では、`LogObserver` は `assembly/core_run.py` の `run_graph_resources` / `run_node_resources` によって hub に登録され、一括で起動・停止されます。
+実際の使用では、`LogObserver` は `assembly/core_run.py` の `run_local_resources` / `run_reporting_resources` によって hub に登録され、hub の `start()` / `stop()` とともに統一的に起動・停止されます。
 
 ### 手動でレコードを送出
 

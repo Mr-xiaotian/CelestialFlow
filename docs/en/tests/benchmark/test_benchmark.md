@@ -1,6 +1,6 @@
 # tests/benchmark/test_benchmark.py
 
-> 📅 Last Updated: 2026/09/09
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
@@ -10,7 +10,7 @@ Validates the `benchmark_graph` and `benchmark_executor` benchmark functions in 
 
 - `benchmark_graph`: Accepts synchronous and asynchronous `TaskGraph` instances and benchmarks them across the `graph_mode × execution_mode` 3×3 combinations.
 - `benchmark_executor`: Accepts synchronous and asynchronous `TaskExecutor` instances and benchmarks them across the three values of `execution_mode`.
-- `TaskGraph`: Constructed via `set_nodes([TaskExecutor(...)])` to build a minimal runnable graph; the node type is `TaskExecutor` (`TaskStage` / `set_stages` are no longer used).
+- `TaskGraph`: Constructed via `set_nodes([TaskExecutor(...)])` to build a minimal runnable graph; the node type is `TaskExecutor`.
 - `TaskExecutor`: Used to construct the minimal runnable synchronous/asynchronous executor.
 
 ## Test Coverage Matrix
@@ -64,8 +64,8 @@ pytest tests/benchmark/test_benchmark.py -k "executor" -v
 
 ## Important Details
 
-- `benchmark_graph` internally expands to 9 independent execution combinations by the cartesian product of `graph_mode` × `execution_mode`, and uses `clone_graph` to copy the graph structure to avoid mutual interference.
-- `benchmark_executor` only takes the cartesian product along the `execution_mode` dimension (3 execution modes), and uses `clone_executor` to copy the executor.
+- `benchmark_graph` internally expands to 9 independent execution combinations by the cartesian product of `graph_mode` × `execution_mode`, and uses `clone_graph` to copy the graph structure to avoid mutual interference. `clone_graph` supports graphs composed of `TaskExecutor` / `TaskSplitter` / `TaskRouter`, and raises `ConfigurationError` for other node types.
+- `benchmark_executor` only takes the cartesian product along the `execution_mode` dimension (3 execution modes), and uses `clone_node` to copy the executor (the clone does not share the original executor's observers, queues, or event client).
 - Both tests are decorated as asynchronous coroutines via `pytest.mark.asyncio`, with `await` triggering the benchmark loop and waiting for completion.
 
 ## Notes

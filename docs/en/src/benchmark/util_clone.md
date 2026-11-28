@@ -1,96 +1,97 @@
 # src/celestialflow/benchmark/util_clone.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
-`benchmark/util_clone.py` provides functionality for cloning executors and task graphs, used for performance testing and configuration reuse.
+`benchmark/util_clone.py` provides **node and task graph cloning** utilities for benchmarking and configuration reuse. It only supports the framework's built-in task nodes `TaskExecutor` / `TaskSplitter` / `TaskRouter`, and preserves node subclass types when cloning.
 
-> ⚠️ This file defines internal benchmark utility functions, **not public API**. `clone_executor` / `clone_graph` are not exported from the top-level `celestialflow` package entry point; if needed, access them directly via `from celestialflow.benchmark.util_clone import ...`.
+> ⚠️ This file is an internal benchmark tool, **not public API**; `clone_node` / `clone_graph` are not exported from the top-level `celestialflow` package entry. Import them directly from `celestialflow.benchmark.util_clone` when needed.
 
 ## Design Purpose
 
-In performance testing, the same task graph configuration needs to be run multiple times, but each run modifies internal state. The cloning functionality creates completely independent copies, avoiding state contamination.
+Performance tests need to run the same graph configuration repeatedly, but `TaskGraph` / node instances are one-shot objects whose internal state is modified by a run. The cloning utilities create independent copies by constructing brand-new instances, avoiding state contamination.
 
 ## Main Functions
 
-### clone_executor
-
-Clones a `TaskExecutor` instance.
+### clone_node
 
 ```python
-def clone_executor[T, R](
-    executor: TaskExecutor[T, R],
-) -> TaskExecutor[T, R]:
-    """
-    Clone an executor.
+type CloneableTaskNode = (
+    TaskExecutor[Any, Any] | TaskSplitter[Any, Any] | TaskRouter[Any, Any]
+)
 
-    :param executor: The executor to clone
-    :return: The cloned executor
-    """
-```
+@overload
+def clone_node[T, R](node: TaskExecutor[T, R]) -> TaskExecutor[T, R]: ...
 
-Copied attributes (collected by the internal `_get_clone_init_kwargs()` and then passed to `TaskExecutor(**kwargs)`):
-- `name`: Executor name
-- `func`: Task function (only the reference is copied, no deep copy)
-- `execution_mode`: Execution mode
-- `max_workers`: Concurrency limit
-- `max_retries`: Max retry count
-- `max_info`: Max log info length
-- `retry_exceptions`: List of retryable exceptions (copied after construction via `set_retry_exceptions(*executor.retry_exceptions)`)
+@overload
+def clone_node[T, RItem](node: TaskSplitter[T, RItem]) -> TaskSplitter[T, RItem]: ...
 
-**Configuration that is not copied** (the clone reverts to the constructor defaults):
-- `max_queue_size` (default `0`, unlimited)
-- `skip_func` (default `None`, skip no tasks)
-- Already-registered observers (the `Observer` / `ObserverHub` registered via `add_observer()`)
+@overload
+def clone_node[T, Y](node: TaskRouter[T, Y]) -> TaskRouter[T, Y]: ...
 
-### clone_graph
-
-Clones a `TaskGraph` instance.
-
-```python
-def clone_graph(graph: TaskGraph) -> TaskGraph:
-    """
-    Clone a task graph.
-
-    This tool is intended only for benchmark scenarios, so it only supports task
-    graphs composed of ``TaskExecutor``, and directly reuses
-    :func:`clone_executor` to clone all nodes.
-
-    The clone does not carry the observers of the original graph / nodes:
-    ``clone_executor`` creates brand-new instances, and sharing an observer with
-    counters would cause duplicate counting.
-
-    :param graph: The task graph to clone
-    :return: The cloned task graph
-    :raises ConfigurationError: Raised when the graph contains non-``TaskExecutor`` nodes
-    """
+def clone_node(node: CloneableTaskNode) -> CloneableTaskNode: ...
 ```
 
 Cloning flow:
-1. Starting from the source nodes (`graph.get_source_nodes()`), traverse the original graph via BFS (breadth-first) in the out-edge order of `graph.order_graph.out_edges` to collect all nodes
-2. Perform an `isinstance(node, TaskExecutor)` check on each node; if specialized nodes such as `TaskSplitter` / `TaskRouter` are encountered, immediately raise `ConfigurationError`
-3. Clone each node and build a mapping from the original node name to the cloned node
-4. Register all cloned nodes via `set_nodes()` and rebuild the connection relationships between nodes with `connect()`
-5. Copy graph configuration (`name`, `graph_mode`)
-6. Copy the CelestialTree event client (cloned via `clone_event_client(graph.ctree_client)`)
 
-> ⚠️ After cloning, the key order of `node_dict` becomes BFS order (source nodes first), no longer the original graph's node registration order.
+1. `_get_clone_init_kwargs(node)` collects the constructor arguments;
+2. The concrete type is chosen by `isinstance` (`TaskExecutor` / `TaskSplitter`, everything else as `TaskRouter`) and a new instance is constructed;
+3. The retry exception configuration is copied via `set_retry_exceptions(*node.retry_exceptions)`;
+4. Returns the independent new node, without reusing the original node's observers, queues, or event client.
 
-> ⚠️ **`clone_graph` does not guarantee preservation of all node types**: only `TaskExecutor` nodes will be cloned as the same type; specialized nodes such as `TaskSplitter` / `TaskRouter` will neither be cloned as the same subclass, nor will their split / route behavior be preserved. This tool is an internal benchmark utility, and only applies to task graphs that "consist entirely of `TaskExecutor` and are used for benchmarking".
+Copied configuration:
+
+| Configuration | Description |
+|------|------|
+| `name` | Node name |
+| `func` | Task function (only the reference is copied, no deep copy) |
+| `execution_mode` | Execution mode |
+| `max_workers` | Concurrency limit |
+| `max_retries` | Max retry count |
+| `max_queue_size` | Upper bound on queue capacity |
+| `max_info` | Max log info length |
+| `skip_func` | Task skip predicate function (reference copied) |
+| `retry_exceptions` | Retryable exception types (copied after construction via `set_retry_exceptions()`) |
+
+**Content that is not copied**:
+
+- Already-registered observers (`add_observer()` / `observers`);
+- Event client (re-injected by `TaskGraph.set_nodes()` / `set_ctree()`);
+- Runtime queues, counters, and statistics.
+
+> The type signature only accepts the three built-in node classes; at runtime the branch is chosen by `isinstance`, with no extra explicit type validation. Do not pass custom node subclasses.
+
+### clone_graph
+
+```python
+def clone_graph(graph: TaskGraph) -> TaskGraph: ...
+```
+
+Cloning flow:
+
+1. Obtain **all registered nodes** via `graph.get_nodes()` (in registration order, including disconnected components and source-less cyclic graphs);
+2. Take each node from `graph.node_dict` and check its type: it must be one of `TaskExecutor` / `TaskSplitter` / `TaskRouter`, otherwise `ConfigurationError` is raised;
+3. Call `clone_node()` on each node, building a "original node name → cloned node" mapping;
+4. Create a new `TaskGraph` with `graph.name` and `graph.graph_mode`, and register all cloned nodes with `set_nodes()`;
+5. Traverse `graph.order_graph.out_edges` to rebuild the connections (empty out-edges are skipped), preserving the original graph's edge relationships;
+6. Set the cloned graph's event client with `clone_event_client(graph.ctree_client)`.
+
+> `clone_graph` covers **all registered nodes**: disconnected nodes and cyclic graphs without a source node are copied completely. The cloned graph's node order matches `graph.get_nodes()`.
+
+> `clone_event_client()` returns a new local instance for `LocalEventClient`; for other event client implementations it currently reuses the same instance directly (shared).
 
 ## Usage Examples
 
-### Cloning an Executor
+### Cloning a Single Node
 
 ```python
-from celestialflow import TaskExecutor
-from celestialflow.benchmark.util_clone import clone_executor
+from celestialflow import TaskExecutor, TaskSplitter
+from celestialflow.benchmark.util_clone import clone_node
 
 
 def process(x: int) -> int:
     return x * 2
 
 
-# Create the original executor
 executor = TaskExecutor(
     "Processor",
     process,
@@ -98,137 +99,69 @@ executor = TaskExecutor(
     max_workers=10,
     max_retries=3,
 )
+cloned = clone_node(executor)
+print(type(cloned).__name__, cloned.execution_mode)  # TaskExecutor thread
+executor.run(range(10))   # the original and the clone have independent state
+cloned.run(range(10))
 
-# Clone the executor
-cloned = clone_executor(executor)
-
-# Both executors run independently
-executor.run(range(100))
-cloned.run(range(100))
+splitter = TaskSplitter("Splitter", lambda x: [x, x + 1])
+cloned_splitter = clone_node(splitter)
+print(type(cloned_splitter).__name__)  # TaskSplitter
 ```
 
-### Cloning a Task Graph
+### Cloning a Task Graph (with mixed built-in node types)
 
 ```python
-from celestialflow import TaskGraph, TaskExecutor
+from celestialflow import TaskExecutor, TaskGraph, TaskRouter, TaskSplitter
 from celestialflow.benchmark.util_clone import clone_graph
 
+splitter = TaskSplitter("split", lambda task: [task, task + 1])
+router = TaskRouter(
+    "route",
+    lambda task: {"even": task} if task % 2 == 0 else {"odd": task},
+)
+even = TaskExecutor("even", lambda task: task)
+odd = TaskExecutor("odd", lambda task: task)
 
-def process_a(x: int) -> int:
-    return x * 2
-
-
-def process_b(x: int) -> int:
-    return x + 1
-
-
-# Create the original graph
 graph = TaskGraph(name="CloneDemo", graph_mode="thread")
-stage_a = TaskExecutor("A", process_a)
-stage_b = TaskExecutor("B", process_b)
-graph.set_nodes(nodes=[stage_a, stage_b])
-graph.connect([stage_a], [stage_b])
+graph.set_nodes([splitter, router, even, odd])
+graph.connect([splitter], [router])
+graph.connect([router], [even, odd])
 
-# Clone the graph for testing
-cloned_graph = clone_graph(graph)
+cloned = clone_graph(graph)
 
-# Run the cloned graph
-init_tasks = {stage_a.get_name(): [1, 2, 3]}
-cloned_graph.run(init_tasks)
+print(cloned.get_nodes())  # ['split', 'route', 'even', 'odd']
+print(cloned.get_edges())
+# {'split': ['route'], 'route': ['even', 'odd'], 'even': [], 'odd': []}
+print(type(cloned.node_dict["split"]).__name__)   # TaskSplitter
+print(type(cloned.node_dict["route"]).__name__)   # TaskRouter
 ```
 
-## Comprehensive Example
-
-The following example demonstrates a complete scenario using `clone_executor` and `clone_graph` together:
+### Disconnected and Source-less Cyclic Graphs
 
 ```python
-import asyncio
 from celestialflow import TaskExecutor, TaskGraph
-from celestialflow.benchmark.util_clone import clone_executor, clone_graph
+from celestialflow.benchmark.util_clone import clone_graph
 
+a = TaskExecutor("A", lambda x: x)
+b = TaskExecutor("B", lambda x: x)
+c = TaskExecutor("C", lambda x: x)
 
-def square(x: int) -> int:
-    return x * x
+graph = TaskGraph("Disconnected")
+graph.set_nodes([a, b, c])
+graph.connect([a], [b])  # C is a disconnected node
 
-
-def add_one(x: int) -> int:
-    return x + 1
-
-
-async def main():
-    # 1. clone_executor ----
-    executor = TaskExecutor("Square", square, execution_mode="thread", max_workers=4)
-    cloned_exe = clone_executor(executor)
-    print(f"clone_executor: mode={cloned_exe.execution_mode}")
-
-    # 2. clone_graph ----
-    graph = TaskGraph(name="CloneDemo", graph_mode="thread")
-    a = TaskExecutor("A", square, execution_mode="thread")
-    b = TaskExecutor("B", add_one, execution_mode="thread")
-    graph.set_nodes([a, b])
-    graph.connect([a], [b])
-
-    cloned_grp = clone_graph(graph)
-    print(f"clone_graph: graph mode={cloned_grp.graph_mode}")
-    print(
-        f"Connection consistency: {graph.order_graph.out_edges == cloned_grp.order_graph.out_edges}"
-    )
-
-    # Run original and cloned graphs separately; states are completely independent
-    graph.run({a.get_name(): [1, 2, 3]})
-    cloned_grp.run({list(cloned_grp.node_dict.keys())[0]: [10, 20]})
-
-
-asyncio.run(main())
-```
-
-### Using in Benchmarking
-
-```python
-import asyncio
-from celestialflow import TaskGraph, TaskExecutor
-from celestialflow.benchmark.util_benchmark import benchmark_graph
-
-
-def task(x: int) -> int:
-    return x * 2
-
-
-async def async_task(x: int) -> int:
-    return x * 2
-
-
-async def main():
-    stage_a = TaskExecutor("A", task)
-    stage_b = TaskExecutor("B", task)
-    async_stage_a = TaskExecutor("A", async_task)
-    async_stage_b = TaskExecutor("B", async_task)
-
-    sync_graph = TaskGraph(name="BenchSync")
-    sync_graph.set_nodes(nodes=[stage_a, stage_b])
-    async_graph = TaskGraph(name="BenchAsync")
-    async_graph.set_nodes(nodes=[async_stage_a, async_stage_b])
-
-    # benchmark_graph internally uses clone_graph and returns a result dictionary
-    results = await benchmark_graph(
-        sync_graph=sync_graph,
-        async_graph=async_graph,
-        init_tasks_dict={stage_a.get_name(): range(100)},
-        graph_modes=["serial", "thread", "async"],
-        execution_modes=["serial", "thread", "async"],
-    )
-    print(results["table"])
-
-
-asyncio.run(main())
+cloned = clone_graph(graph)
+print(cloned.get_nodes())  # ['A', 'B', 'C']
+print(cloned.get_edges())  # {'A': ['B'], 'B': [], 'C': []}
 ```
 
 ## Notes
 
-1. **State independence**: Cloned objects are completely independent from the original (achieved by constructing new instances); modifications do not affect each other
-2. **Connection reconstruction**: When cloning a graph, connection relationships between nodes are rebuilt, but the key order of `node_dict` becomes BFS order
-3. **Function references**: Cloning only copies function references, not the functions themselves
-4. **Configuration loss**: `clone_executor` does not copy `max_queue_size`, `skip_func`, or already-registered observers; `clone_graph` reuses `clone_executor`, so nodes in the cloned graph likewise lose these configurations (losing observers also avoids duplicate counter accumulation)
-5. **Performance overhead**: Cloning large graphs has some overhead, but is faster than rebuilding from scratch
-6. **Internal tool**: `clone_executor` / `clone_graph` are internal benchmark utilities, not in the top-level package entry's `__all__`; their signatures / semantics may change as the internal benchmark implementation evolves
-7. **Node type limitation**: `clone_graph` only supports `TaskExecutor` nodes; encountering specialized nodes such as `TaskSplitter` / `TaskRouter` will raise `ConfigurationError`, and **does not** preserve the type or behavior of those subclasses
+1. **Node type limitation**: Only `TaskExecutor` / `TaskSplitter` / `TaskRouter` are supported; `clone_graph` raises `ConfigurationError` on encountering other node types, and does not produce a partial clone result.
+2. **Subclass types preserved**: `TaskSplitter` / `TaskRouter` remain their own types after cloning and do not degrade into `TaskExecutor`.
+3. **All nodes covered**: Cloning is based on `graph.get_nodes()`, so disconnected components and source-less cyclic graphs are copied completely.
+4. **State independence**: A clone is a brand-new instance; modifying a cloned node's configuration does not affect the original node.
+5. **Very little configuration loss**: `clone_node` copies `max_queue_size` and `skip_func`; it does not copy observers, runtime queues, or run statistics. `clone_graph` also does not carry over the original graph's graph-level observers or registered tickers — re-register them after cloning if needed.
+6. **Function references**: Only function / callable references are copied, not deep copies.
+7. **Internal tool**: The signature and semantics may change with the internal benchmark implementation; avoid depending on them in business code.

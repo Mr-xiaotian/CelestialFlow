@@ -1,6 +1,6 @@
 # 更新ログ（Change Log）
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/28
 
 - 2021: マルチスレッドとシングルスレッド処理関数をサポートするクラスを構築
 - 2023: GPT-4 の支援でマルチプロセスとコルーチン実行モードを追加
@@ -542,3 +542,24 @@
     - `lifecycle` で `dict[str, Any]` を明確な dataclass に置き換え
     - `graph` と `node` で `_lifecycle_db_path` を保持しなくなった
     - `graph.run` と `graph.inject_tasks` の入力引数型を正規化
+- 3.3.5
+  - feat:
+    - [IMPORTANT] lifecycle の sqlite に `event` と `parent_evnet` の 2 テーブルを追加
+      - 外部の `celestiaftree` がない場合でもイベントの因果関係を記録するため
+    - `graph` と `node` のいずれでも `add_ticker` で自主的に `Ticker` を追加できるようになり、`*.run` に `interval` を新設して `TickerClock` の基本間隔を制御可能に
+    - `clone_executor` を `clone_node` に改名。任意の node をクローン可能に
+  - refactor:
+    - [IMPORTANT] `ticker` 全体を大幅にリファクタリング
+      - 現在 `TickerHub` は `Ticker` を継承し、両者とも計時を担当せず、独立した `TickerClock` が計時と `Ticker` の起床を担当する
+    - 2 つの実行時制御関数 `run_graph_resources/run_node_resources` を `run_local_resources/run_reporting_resources` に改名し、使用シナリオにより適合させる
+    - `observer/ticker` に `start/end` メソッドを追加し、リソースの起動と終了を制御
+    - `PushObserver` を追加し、関連する `spout/inlet` を統合管理
+      - 前バージョンの `log` と `lifecycle` と同様
+    - graph 終了時の最終ラウンドの report snapshot を処理するために snapshot ticker に `observer` 特性を無理に持たせるのをやめ、push observer 内で自主的に `MetricObserver` を呼び出して report を完了するように
+    - `TaskInputEvent` イベントに `parent_ids` 属性を追加
+    - lifecycle 内の従来の `records` テーブルを `status` に改名し、従来の `event_id` 属性を `input_event_id` と `currect_event_id` に分割
+  - fix:
+    - 新たに追加したパラメータにより bench 関数が実行できなくなる問題を修正
+  - chore:
+    - `celestialtree` ライブラリで外部からイベントを記録する方法を示す `demo_ctree` を追加
+    - `bench_graph_mode` に `bench_graph_3` を追加し、新しい `clone_node` を示す

@@ -1,6 +1,6 @@
 # Change Log
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/28
 
 - 2021: Built a class supporting both multi-threaded and single-threaded processing functions
 - 2023: Added multi-process and coroutine execution modes with GPT-4's help
@@ -541,3 +541,24 @@
     - Replaced `dict[str, Any]` with explicit dataclasses in `lifecycle`
     - `graph` and `node` no longer store `_lifecycle_db_path`
     - Normalized the input parameter types of `graph.run` and `graph.inject_tasks`
+- 3.3.5
+  - feat:
+    - [IMPORTANT] Added two more tables, `event` and `parent_evnet`, to the lifecycle sqlite
+      - Used to record event causality when there is no external `celestiaftree`
+    - Both `graph` and `node` can add `Ticker` on their own via `add_ticker`, and `*.run` now accepts a new `interval` parameter to control the base interval of `TickerClock`
+    - Renamed `clone_executor` to `clone_node`; any node can now be cloned
+  - refactor:
+    - [IMPORTANT] Heavily refactored the entire `ticker`
+      - Currently `TickerHub` inherits from `Ticker`; neither handles timing — a separate `TickerClock` does the timing and wakes up `Ticker`
+    - Renamed the two runtime control functions `run_graph_resources/run_node_resources` to `run_local_resources/run_reporting_resources` to better fit their use cases
+    - Added `start/end` methods in `observer/ticker` to control resource startup and shutdown
+    - Added `PushObserver` to uniformly manage the related `spout/inlet`
+      - Just like `log` and `lifecycle` in the previous version
+    - No longer forces the `observer` trait onto the snapshot ticker just to handle the final snapshot report when a graph ends; instead the push observer calls `MetricObserver` on its own to complete the report
+    - Added a `parent_ids` attribute to the `TaskInputEvent` event
+    - Renamed the original `records` table in lifecycle to `status`, and split the original `event_id` attribute into `input_event_id` and `currect_event_id`
+  - fix:
+    - Fixed the issue where bench functions could not run due to newly added parameters
+  - chore:
+    - Added `demo_ctree` to show how to record events externally using the `celestialtree` library
+    - Added `bench_graph_3` in `bench_graph_mode` to showcase the new `clone_node`

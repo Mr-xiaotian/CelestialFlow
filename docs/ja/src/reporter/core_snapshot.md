@@ -1,136 +1,96 @@
 # src/celestialflow/reporter/core_snapshot.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
-`core_snapshot.py` は**グラフレベルの指標スナップショット**をレポートペイロードに変換し、プッシュチャネルへ渡す役割を担います。これは「時間駆動」と「イベント駆動」の交点です：
+`core_snapshot.py` は**周期的な状態スナップショット**を担当します。`SnapshotTicker` は拍 ticker として、拍ごとに `MetricsView` からグラフ全体の指標を読み取り、[`util_snapshot.py`](./util_snapshot.md) の `to_status_snapshot()` で射影したうえでスナップショット sink（通常は [`PushObserver`](./core_push.md)）へ書き込み、バックグラウンドの `PushSpout` が非同期に送信します。
 
-- `TickHandler` として、拍ごと（デフォルトは毎拍、基準周期 1 秒）にグラフ全体の指標を読み取ってプッシュします；
-- `Observer` として、グラフ終了時に**終態スナップショット**を 1 回追加プッシュします。
+本モジュールはネットワーク IO を一切行わず、グラフ終了時の終態スナップショットも扱いません。終態スナップショットとセッションのオフライン通知は、いずれも `PushObserver` が `GraphEndEvent` で補追します。
 
-本ファイルはネットワーク IO を一切行いません。指標の射影とエンキューのみを行い、実際の HTTP 送信は `PushSpout` が担当します。
-
-## to_status_snapshot
+## SnapshotSink
 
 ```python
-def to_status_snapshot(
-    metrics: Mapping[str, NodeMetrics],
-) -> dict[str, dict[str, Any]]: ...
+class SnapshotSink(Protocol):
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None: ...
 ```
 
-`{ノード名: NodeMetrics}` を `{ノード名: 状態辞書}` に射影します。フィールドのマッピングは以下の通りです：
+注入対象は `push_snapshot()` を公開するだけでよく、スナップショット ticker を具体的なプッシュ実装から疎結合にできます。`PushObserver` は本プロトコルを満たします。
 
-| `NodeMetrics` フィールド | スナップショットキー | 説明 |
-|--------------------|--------|------|
-| `start_time` | `start_time` | ノードが実行状態に入った壁時計時刻 |
-| `end_time` | `end_time` | ノードが実行状態を抜けた壁時計時刻 |
-| `status` | `status` | `NodeStatus`（`IntEnum`）。JSON では整数にシリアライズされる |
-| `input_total` | `tasks_input` | 入力タスクの総数（外部注入 + 上流） |
-| `succeeded` | `tasks_succeeded` | 成功タスク数 |
-| `failed` | `tasks_failed` | 失敗タスク数 |
-| `skipped` | `tasks_skipped` | スキップタスク数 |
-| `processed` | `tasks_processed` | 処理済みタスク数 |
-| `pending` | `tasks_pending` | 処理待ちタスク数 |
-| `upstream_counts` | `upstream_counts` | 各上流ノードが提供したタスク数 |
-| `downstream_counts` | `downstream_counts` | 各下流ノードへ送ったタスク数 |
-
-> `external_input` と `upstream_input` は個別にはスナップショットに入りません。それらの情報はすでに `tasks_input` に集約されています。
-
-出力例：
+## SnapshotTicker
 
 ```python
-{
-    "A": {
-        "start_time": 100.0,
-        "end_time": 100.1,
-        "status": 2,
-        "tasks_input": 1,
-        "tasks_succeeded": 1,
-        "tasks_failed": 0,
-        "tasks_skipped": 0,
-        "tasks_processed": 1,
-        "tasks_pending": 0,
-        "upstream_counts": {},
-        "downstream_counts": {},
-    }
-}
-```
-
-## PushSnapshotHandler
-
-```python
-class PushSnapshotHandler(TickHandler, Observer):
-    def __init__(self, metrics_view: MetricsView, inlet: PushInlet) -> None: ...
+class SnapshotTicker(Ticker):
+    def __init__(self, metrics_view: MetricsView, sink: SnapshotSink) -> None: ...
     def on_tick(self, event: TickEvent) -> None: ...
-    def on_event(self, event: Event) -> None: ...
-    def _push_snapshot(self) -> None: ...
 ```
 
 | パラメータ | 型 | 説明 |
 |------|------|------|
-| `metrics_view` | `MetricsView` | 指標の読み取り専用ビュー。通常は `MetricsObserver` インスタンス |
-| `inlet` | `PushInlet` | `PushSpout` がバインド済みのプッシュ inlet |
+| `metrics_view` | `MetricsView` | 指標の読み取り専用ビュー。通常は `MetricsObserver` |
+| `sink` | `SnapshotSink` | スナップショットの書き込み先。通常は `PushObserver` |
 
-### 2 つのトリガーパス
+`SnapshotTicker` は `Ticker` の `tick_period`（デフォルト `1`、毎拍プッシュ）を継承します。実際の周期は `TickClock.interval × tick_period` で決まります。実行時に `set_tick_period(n)` で頻度を下げることもできます。
+
+### 単一拍のフロー
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant T as Ticker
-    participant H as PushSnapshotHandler
+    participant C as TickClock
+    participant T as SnapshotTicker
     participant V as MetricsView
-    participant I as PushInlet
-    participant S as PushSpout
+    participant S as SnapshotSink
 
-    T->>H: on_tick(TickEvent)
-    H->>V: get_graph_metrics()
-    V-->>H: {node: NodeMetrics}
-    H->>H: to_status_snapshot(...)
-    H->>I: push_snapshot(snapshot)
-    I->>S: send(PushRecord(kind="snapshot"))
-
-    Note over H: グラフ終了時
-    H->>H: on_event(GraphEndEvent)
-    H->>V: get_graph_metrics()
-    V-->>H: 収束後の終態指標
-    H->>I: push_snapshot(snapshot)
-    I->>S: send(PushRecord(kind="snapshot"))
+    C->>T: on_tick(TickEvent)
+    T->>V: get_graph_metrics()
+    V-->>T: {node: NodeMetrics}
+    T->>T: to_status_snapshot(...)
+    T->>S: push_snapshot(snapshot)
+    Note over S: PushObserver はスナップショットを<br/>SnapshotRecord に包んでエンキューする
 ```
 
 | メソッド | トリガー条件 | 動作 |
 |------|---------|------|
-| `on_tick(event)` | ヒットした各拍（`tick_period` は `TickHandler` から継承、デフォルト 1） | `_push_snapshot()` を呼び出す |
-| `on_event(event)` | `GraphEndEvent` のみ | 終態スナップショットを 1 回追加プッシュ。その他のイベントは `case _: pass` |
-| `_push_snapshot()` | 内部メソッド | `to_status_snapshot(metrics_view.get_graph_metrics())` → `inlet.push_snapshot(...)` |
+| `on_tick(event)` | ヒットした各拍 | `to_status_snapshot(metrics_view.get_graph_metrics())` → `sink.push_snapshot(snapshot)` |
+| `start()` / `stop()` | `TickHub` のライフサイクルで駆動 | オーバーライドしない。`Ticker` の空実装を使用（本 ticker はリソースを保持しない） |
 
-### グラフ終了時に追加プッシュが必要な理由
+> `event` パラメータは未使用です。トリガーリズムは完全に `tick_period` と時計で決まります。
 
-スナップショットは拍でのみ生成されますが、グラフの収尾は即座にタイマーを停止します。そのため**最終拍とグラフ終了の間**の状態変化はどの拍にも捕捉されません。例えば：
+## 終態スナップショットとの関係
 
-- すべてのノードが最終的に `NodeStatus.STOPPED` に入る；
-- 最後のバッチのタスクの成功 / 失敗 / スキップ数；
-- 最終的に `tasks_pending` が 0 になる。
+| スナップショット | トリガー元 | 担当オブジェクト |
+|------|--------|---------|
+| 周期スナップショット | 拍 | `SnapshotTicker`（本ファイル） |
+| 終態スナップショット | `GraphEndEvent` | `PushObserver.on_event()`（[`core_push.py`](./core_push.md)） |
+| セッションのオフライン通知 | `GraphEndEvent` | `PushObserver.on_event()`。終態スナップショットの直後にエンキュー |
 
-`GraphEndEvent` は全ノードが終了したグラフ収尾フェーズでトリガーされ、この時点で指標は終値に収束しています。このイベントで 1 回追加プッシュすれば、サーバは完全な終態を取得できます。
-
-> 終態スナップショットのエンキュー順序は `assembly` の観測者登録順序に依存します。`PushSnapshotHandler` は `PushInlet` より先に登録されるため、`GraphEndEvent` は先に終態スナップショットをトリガーし、次に `graph_end`（`shutdown_session`）をトリガーします。両者は同じ FIFO キューに入り、サーバは先にスナップショットを受信し、後でオフライン通知を受信します。
+グラフの収尾では時計が即座に停止するため、最終拍とグラフ終了の間の状態変化はどの拍にも捕捉されません。`PushObserver` は `GraphEndEvent` で収束後の終態指標を読み取って 1 回補追し、サーバが完全な終態を取得できるようにします。同じハンドラが連続してエンキューするため、スナップショットは必ず `shutdown_session` より先に送信されます。
 
 ## 使用例
 
-以下の例では実際の `MetricsObserver` で指標を生成し、`PushSpout` のキューでエンキュー結果を観察します（spout を起動しないため、ネットワークリクエストは送信されません）：
+以下の例では記録型の sink で射影結果を観察します。ネットワークは関係しません：
 
 ```python
+from typing import Any
+
 from celestialflow.observer import (
-    GraphEndEvent,
     MetricsObserver,
     NodeEndEvent,
     NodeStartEvent,
     TaskInputEvent,
     TaskSuccessEvent,
 )
-from celestialflow.reporter import PushInlet, PushSnapshotHandler, PushSpout
+from celestialflow.reporter import SnapshotTicker
 from celestialflow.ticker import TickEvent
 
-# 1. イベントで指標の書き込みモデルを埋める
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.snapshots: list[dict[str, dict[str, Any]]] = []
+
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None:
+        self.snapshots.append(snapshot)
+
+
 metrics = MetricsObserver()
 metrics.on_event(
     NodeStartEvent(node="A", execution_mode="serial", max_workers=1, start_time=100.0)
@@ -158,42 +118,36 @@ metrics.on_event(
     )
 )
 
-# 2. スナップショットハンドラを組み立てる（ここでは spout を start せず、キューを観察するだけ）
-spout = PushSpout(session_id="demo", base_url="http://127.0.0.1:5005")
-inlet = PushInlet().bind_spout(spout)
-handler = PushSnapshotHandler(metrics, inlet)
+sink = RecordingSink()
+ticker = SnapshotTicker(metrics, sink)
+ticker.on_tick(TickEvent(seq=1, fired_at=0.0, wall_time=0.0))
 
-# 3. 1 回の拍 + 1 回のグラフ終了をシミュレート
-tick = TickEvent(
-    seq=1,
-    interval=1.0,
-    scheduled_at=0.0,
-    fired_at=0.0,
-    wall_time=0.0,
-    drift=0.0,
-    skipped=0,
-)
-handler.on_tick(tick)
-handler.on_event(GraphEndEvent(graph="Demo", end_time=100.2, elapsed=0.2))
-
-# 4. エンキューされた 2 つの snapshot レコードを確認
-for _ in range(2):
-    record = spout.get_queue().get()
-    node = record.snapshot["A"]
-    print(record.kind, node["status"], node["tasks_succeeded"], node["tasks_processed"])
+node = sink.snapshots[0]["A"]
+print(node["status"], node["tasks_succeeded"], node["tasks_processed"])
+# 2 1 1
 ```
 
-出力：
+`PushObserver` と組み合わせると、スナップショットは `PushSpout` のキューに入ります：
 
-```text
-snapshot 2 1 1
-snapshot 2 1 1
+```python
+from celestialflow.observer import GraphEndEvent, MetricsObserver
+from celestialflow.reporter import PushObserver, SnapshotTicker
+from celestialflow.ticker import TickEvent
+
+metrics = MetricsObserver()
+observer = PushObserver("demo", "http://127.0.0.1:5005", metrics)
+ticker = SnapshotTicker(metrics, observer)
+
+ticker.on_tick(TickEvent(seq=1, fired_at=0.0, wall_time=0.0))
+observer.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
 ```
+
+`start()` していない `PushObserver` はネットワークリクエストを発行せず、レコードは spout のキューに残るためオフラインで確認できます。
 
 ## 注意事項
 
-1. **読み取り専用ビュー**：ハンドラは `MetricsView.get_graph_metrics()` を呼ぶだけで指標を変更しません。ログ観測者と同じ `MetricsObserver` を安全に共有できます。
-2. **ネットワーク IO を行わない**：`on_tick` / `on_event` はどちらもエンキューするだけです。ネットワークの失敗は `PushSpout` のバックグラウンドスレッドが処理します。
-3. **`tick_period` は調整可能**：デフォルトでは毎拍プッシュします。サーバの負荷が大きい場合は `handler.set_tick_period(n)` で頻度を下げられます（基準周期 1 秒なら `n` 秒に 1 回）。
-4. **終態スナップショットは拍スナップショットを置き換えない**：最終状態を 1 回追加するだけで、過去の中間状態は補いません。
-5. **スナップショットの構造は通常の辞書**：`snapshot` フィールドは `requests` の JSON エンコーダでそのままシリアライズできます。`status` は `NodeStatus` ですが、`IntEnum` として整数にエンコードされます。
+1. **読み取り専用ビュー**：ticker は `MetricsView.get_graph_metrics()` を呼ぶだけで指標を変更しません。ログ観測者と同じ `MetricsObserver` を安全に共有できます。
+2. **ネットワーク IO を行わない**：`on_tick` は射影とエンキューだけを行います。ネットワークの失敗は `PushSpout` のバックグラウンドスレッドが処理します。
+3. **`tick_period` は調整可能**：デフォルトでは毎拍プッシュします。サーバの負荷が大きい場合は `ticker.set_tick_period(n)` で頻度を下げられます。
+4. **終態は補追しない**：グラフ終了時の終態スナップショットは `PushObserver` が担当し、本 ticker は周期スナップショットのみを行います。
+5. **射影ロジックは `util_snapshot` に集約**：スナップショットのフィールドを変更する場合は `to_status_snapshot()` だけを変えれば、周期スナップショットと終態スナップショットの両方に同時に反映されます。

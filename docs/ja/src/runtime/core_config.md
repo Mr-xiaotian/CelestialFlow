@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/core_config.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 `runtime/core_config.py` は**ランタイムエントリから明示的に渡される**実行時設定型を定義します。ホストプロジェクトの `pyproject.toml` は読み込みません — レポートを有効にするか、どこへレポートするかは、完全に呼び出し側が決定します。
 
@@ -16,7 +16,7 @@ flowchart LR
         D["DEFAULT_REPORT_URL<br/>デフォルトのレポート先アドレス"]
         R["ReportConfig<br/>frozen + slots"]
     end
-    R -->|"report=オブジェクト"| ON["リモートレポートを有効化<br/>PushSpout / PushInlet / Ticker"]
+    R -->|"report=オブジェクト"| ON["リモートレポートを有効化<br/>PushObserver / SnapshotTicker / InjectionTicker"]
     R -->|"report=None"| OFF["レポートを無効化<br/>ローカルの lifecycle / log のみ"]
     D -.->|"url のデフォルト値"| R
 ```
@@ -47,7 +47,7 @@ class ReportConfig:
 
 - **`frozen=True`**：構築後は再代入できないため、設定オブジェクトを複数のランタイムエントリ間で安全に共有できます
 - **`slots=True`**：属性の動的追加は許可されません
-- **`__post_init__` が検証と正規化を担当**するため、不正なアドレスは**構築時**にエラーとなり、実行時リソース（`PushSpout`、`Ticker`）の起動後に初めて失敗するようなことはありません
+- **`__post_init__` が検証と正規化を担当**するため、不正なアドレスは**構築時**にエラーとなり、実行時リソース（`PushObserver`、`TickClock`）の起動後に初めて失敗するようなことはありません
 
 ### 検証ルール
 
@@ -70,8 +70,8 @@ class ReportConfig:
 
 | `report` の値 | 動作 |
 |---------------|------|
-| `ReportConfig(...)` インスタンス | リモートレポートを有効化：`PushSpout`、`PushInlet`、`PushSnapshotHandler`、`InjectionHandler`、`Ticker` を作成し、拍ごとに `report.url` へ状態スナップショットを送信し、リモートから注入タスクを取得します |
-| `None`（デフォルト） | ローカルの `MetricsObserver` / `LifecycleSpout` / `LogSpout` のみを組み立て、ネットワークリクエストは一切行いません |
+| `ReportConfig(...)` インスタンス | リモートレポートを有効化：`PushObserver` をアセンブリし、`SnapshotTicker`、`InjectionTicker` をグラフレベルの拍 hub に登録して `TickClock` が `interval` に従って駆動する；拍ごとに `report.url` へ状態スナップショットをプッシュし、リモートから注入タスクを取得する |
+| `None`（デフォルト） | ローカルの `MetricsObserver` / `LifecycleObserver` / `LogObserver` と時計のみをアセンブリし、ネットワークリクエストは一切行わない |
 
 デフォルト値が `None` であるため、**`report` を渡さなければレポートは無効**です。「アドレスを設定すれば自動的にレポートされる」といった暗黙的な動作は存在しません。
 

@@ -1,8 +1,8 @@
 # src/celestialflow/runtime/util_errors.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-The TaskErrors module defines the complete exception class system used in the CelestialFlow framework.
+`runtime/util_errors.py` defines the complete exception class system used in the CelestialFlow framework.
 
 ## Exception Hierarchy
 
@@ -204,6 +204,26 @@ class NodeNotFoundError(GraphStructureError):
     pass
 ```
 
+### InvalidStructureError
+
+Invalid graph structure input (empty node list, empty grid, inconsistent row lengths, insufficient node count, etc.). It is raised at construction time by the predefined structure classes in `graph/core_structure.py`:
+
+| Structure | Trigger Condition |
+|------|----------|
+| `TaskChain` | `nodes` is empty |
+| `TaskCross` | `layers` is empty or contains an empty layer |
+| `TaskGrid` | `grid` is empty, the first row is empty, or row lengths differ |
+| `TaskLoop` | `nodes` is empty |
+| `TaskWheel` | `ring` is empty |
+| `TaskComplete` | fewer than 2 `nodes` |
+
+```python
+class InvalidStructureError(GraphStructureError):
+    """Invalid graph structure input (empty node list, empty grid, inconsistent row lengths, insufficient node count, etc.)"""
+
+    pass
+```
+
 ## Runtime Exceptions (RuntimeStateError)
 
 ### RuntimeStateError
@@ -294,7 +314,7 @@ class UnconsumedError(CelestialFlowError):
     pass
 ```
 
-When the `TaskGraph._finish_start()` finalization phase iterates over all nodes and calls `drain_task_queue()` and finds remaining tasks in the queues, they are marked as `UnconsumedError` and persisted to a date-organized lifecycle sqlite database via the observers `LifecycleInlet` / `LifecycleSpout`.
+When the `TaskGraph._finish_start()` finalization phase iterates over all nodes and calls `drain_task_queue()` and finds remaining tasks in the queues, they are marked as `UnconsumedError` and persisted to a date-organized lifecycle sqlite database through the observer `LifecycleObserver` (internally via `LifecycleInlet` → `LifecycleSpout`, written to disk).
 
 ### TerminationMergeError
 

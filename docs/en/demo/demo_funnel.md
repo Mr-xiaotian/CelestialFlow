@@ -1,6 +1,6 @@
 # demo/demo_funnel.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
@@ -105,8 +105,6 @@ Handled records: 3
 - If you want to see its typical use within the framework, refer to:
   - `LogSpout` / `LogInlet` in `persist` (writes to the `logs/` directory)
   - `LifecycleSpout` / `LifecycleInlet` in `persist` (writes to the SQLite lifecycle database)
-
-> **Historical change note**: Earlier versions had separate `FailSpout` / `FailInlet` and `SuccessSpout` pipelines, but these classes are no longer retained in the current source code; success/failure task records are now handled by the spouts in `persist` that are built on the SQLite lifecycle database.
 
 ## Dependencies
 

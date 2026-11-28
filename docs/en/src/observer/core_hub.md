@@ -1,8 +1,8 @@
 # src/celestialflow/observer/core_hub.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`core_hub.py` defines the observer **dispatch hub** `ObserverHub`. It is itself an `Observer`, forwarding each received event to registered observers in registration order, and provides `find()` for locating observers by type. It is the broadcast hub between a node and its various downstream observers.
+`core_hub.py` defines the observer **dispatch hub** `ObserverHub`. It is itself an `Observer`, forwarding each received event to registered observers in registration order, provides `find()` for locating observers by type, and uniformly orchestrates the start/stop of downstream observer resources via `start()` / `stop()`. It is the broadcast hub between a node and its various downstream observers.
 
 ## ObserverHub
 
@@ -11,6 +11,9 @@ class ObserverHub(Observer):
     def __init__(self) -> None: ...
 
     def add_observer(self, observer: Observer) -> None: ...
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
 
     def find[O: Observer](self, observer_type: type[O]) -> O | None: ...
 
@@ -56,6 +59,33 @@ def add_observer(self, observer: Observer) -> None:
 
 - If `observer is self`, raise `ConfigurationError`;
 - If `observer` is an `ObserverHub`, DFS through its observer tree to check whether it (directly or indirectly) already holds the current hub; if so, raise `ConfigurationError`.
+
+## Lifecycle
+
+The hub also serves as the unified start/stop entry for downstream observer resources, orchestrating each observer's `start()` / `stop()` in registration order:
+
+| Method | Call Order | Exception Behavior |
+|------|---------|---------|
+| `start()` | Calls `observer.start()` one by one in registration **forward order** | When some observer fails to start, calls `stop()` on the already-started observers in **reverse order** to roll back (exceptions during rollback are swallowed), then re-raises the original exception; observers not yet started are not handled |
+| `stop()` | Calls `observer.stop()` one by one in registration **reverse order** | An exception from a single observer does not interrupt the reclamation of the others; after all are processed, if any exceptions exist they are aggregated and raised as `ExceptionGroup("failed to stop observers", exceptions)` |
+
+```python
+def start(self) -> None:
+    started: list[Observer] = []
+    try:
+        for observer in self._snapshot():
+            observer.start()
+            started.append(observer)
+    except Exception:
+        for observer in reversed(started):
+            with suppress(Exception):
+                observer.stop()
+        raise
+```
+
+- The hub itself **does not record** whether it has already started, nor does it add any extra idempotency check; the safety of repeated `start()` / `stop()` is guaranteed by each observer's implementation (the `Observer.start` / `Observer.stop` contract requires idempotency).
+- Dispatch (`on_event`) and registration (`add_observer`) are not affected by the start/stop state: an observer that has not been started likewise receives events, and whether that causes problems depends on its own implementation.
+- The assembly entry (`run_local_resources` / `run_reporting_resources` in `assembly/core_run.py`) calls `observers.start()` when entering the context, and reclaims in reverse order of `clock` → `tickers` → `observers` when exiting.
 
 ## Finding Observers by Type
 
@@ -130,9 +160,9 @@ A node's observer hub is held by `BaseTaskNode` and usually nests the graph-leve
 
 - `MetricsObserver` is registered as the write model;
 - `LifecycleObserver` / `LogObserver` (from the `persist` module) are registered, and they in turn drive `LifecycleInlet` / `LogInlet` and the spouts to complete persistence;
-- When reporting is enabled, `PushSnapshotHandler` / `PushInlet` are also registered.
+- When reporting is enabled, `PushObserver` (from the `reporter`) is registered; `SnapshotTicker` / `InjectionTicker` are registered into the `TickHub` and driven by `TickClock`.
 
-All of these are attached to the hub via `observers.add_observer(...)`; the node only broadcasts to `hub.on_event(...)` and is unaware of the specific observer details.
+All of these are attached to the hub via `observers.add_observer(...)`; the node only broadcasts to `hub.on_event(...)` and is unaware of the specific observer details. Resource readiness and reclamation are driven uniformly by `hub.start()` / `hub.stop()`, so each observer's files, connections, and background threads are opened and closed in pairs over the entire run period.
 
 ## Notes
 
@@ -140,3 +170,4 @@ All of these are attached to the hub via `observers.add_observer(...)`; the node
 2. **Exceptions do not escape**: an exception of a single observer is isolated inside the hub and will not interrupt the other observers in the same batch, nor be returned to the node execution path.
 3. **It is itself an `Observer`**: `ObserverHub` inherits `Observer` and can be registered into another hub (which is precisely why cycle detection is needed).
 4. **Priority of `find`**: this level first, then nested levels; among multiple instances of the same type, only the first match is returned.
+5. **Start/stop order**: `start` runs in forward order and `stop` in reverse order; a startup failure rolls back the already-started observers in reverse order, and exceptions during the stop phase are aggregated as an `ExceptionGroup`.

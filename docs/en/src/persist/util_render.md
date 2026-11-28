@@ -1,8 +1,8 @@
 # src/celestialflow/persist/util_render.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`util_render.py` (formerly `graph/util_render.py`, migrated to `persist`) provides a **graph structure rendering utility**. It currently contains a single function `render_structure_list`, which renders a graph structure (nodes, adjacency list, source nodes) as a **framed, tree-shaped text list**, used by the log module to output a graph-structure overview when a task graph starts.
+`util_render.py` provides a **graph structure rendering utility**. It currently contains a single function `render_structure_list`, which renders a graph structure (nodes, adjacency list, source nodes) as a **framed, tree-shaped text list**, used by the log module to output a graph-structure overview when a task graph starts.
 
 ## render_structure_list
 
@@ -71,5 +71,4 @@ for line in lines:
 ## Notes
 
 1. **Pure in-memory rendering**: the function does not write to disk or depend on runtime state; it only generates text based on the passed-in graph structure parameters.
-2. **Migration note**: this utility was originally located in `util_render.py` in the `graph` module; it has now been migrated to `persist` for reuse by the log module.
-3. **Returns a text list**: callers need to decide how to consume the returned string list themselves (e.g., printing line by line or writing it to a file).
+2. **Returns a text list**: callers need to decide how to consume the returned string list themselves (e.g., printing line by line or writing it to a file).

@@ -1,6 +1,6 @@
 # src/celestialflow/graph/__init__.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 Graph モジュールは CelestialFlow のコアスケジューリングシステムであり、タスクノード間の依存関係、実行フロー、ライフサイクルを管理します。柔軟なタスクグラフの構築と分析機能を提供します。
 
@@ -35,6 +35,7 @@ from celestialflow.graph import (
      - タスクグラフの実行（`start` / `start_async`、`graph_mode` に基づく serial/thread/async 実行）
      - ノードの実行モード一括設定（`set_node_execution_mode`）と共有イベントクライアントの設定（`set_ctree`）
      - グラフレベル観測者の登録（`add_observer`）とクエリ（`get_observers`）
+     - グラフレベルティッカーの登録（`add_ticker`）とクエリ（`get_tickers`）；実行期のグラフレベル hub は各ノードの hub を収容し、同一クロックで駆動される
      - グラフ分析（`_build_analysis` による遅延再構築：ソースノード識別、DAG 判定、階層計算。公開エントリは `get_source_nodes()` / `is_dag()` / `get_layers()`）
      - 初期タスクと永続化タスクの注入（`run` / `run_async` / `restore_db` / `inject_tasks` / `inject_terminations`）。実行エントリは `log_level` と `report`（`ReportConfig`）パラメータをサポート
 
@@ -72,15 +73,17 @@ from celestialflow.graph import (
 ### 外部連携
 - **Node モジュールとの連携**: タスクグラフノード（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）は `celestialflow.node` が提供し、`TaskGraph` は組み立て・接続・スケジューリングのみを担当
 - **Runtime モジュールとの連携**: ノード間通信パイプとして `TaskInQueue`/`TaskOutQueue` を使用
-- **Observer モジュールとの連携**: `add_observer()` でグラフレベル観測者を登録し、グラフ内の全ノードのイベントを受信。実行時リソースは `run_graph_resources` で一元管理
+- **Observer モジュールとの連携**: `add_observer()` でグラフレベル観測者を登録し、グラフ内の全ノードのイベントを受信
+- **Ticker モジュールとの連携**: グラフとノードはそれぞれ `TickHub` を保持し、`run()` / `run_async()` は `_inject_tickers()` を通じてノードの hub をグラフレベル hub に収容し、組み立て層の `TickClock` が統一駆動する
+- **Assembly モジュールとの連携**: 実行期リソースは `run_local_resources`（`report=None`）または `run_reporting_resources`（レポート有効）が統一的に組み立てる
 - **Persistence モジュールとの連携**: 永続化エントリ（lifecycle / log）を通じてタスクの永続化と復元を実現（`restore_db`）
 
 ## 使用パターン
 
 1. **タスクグラフの構築**: `TaskExecutor` ノードを作成（必要に応じて `TaskSplitter` / `TaskRouter` を使用）→ `set_nodes()` で登録 → `connect()` で依存関係を確立
 2. **構造の選択**: 一般的なパターンには `TaskChain`/`TaskCross` などの事前定義構造を直接使用可能
-3. **設定**: `set_ctree()` でイベントクライアントを注入、`add_observer()` でグラフレベル観測者を登録
-4. **実行**: `run()` または `run_async()` を呼び出します。`log_level`（デフォルト `"INFO"`）でログレベルを設定でき、`report=ReportConfig(...)` でリモートレポートを有効化できます（デフォルト `None` はレポートなし）
+3. **設定**: `set_ctree()` でイベントクライアントを注入、`add_observer()` でグラフレベル観測者を登録、`add_ticker()` でグラフレベル ticker を登録
+4. **実行**: `run()` または `run_async()` を呼び出します。`log_level`（デフォルト `"INFO"`）でログレベルを設定でき、`interval`（デフォルト 1.0 秒）でティックの基準周期を設定でき、`report=ReportConfig(...)` でリモートレポートを有効化できます（デフォルト `None` はレポートなし）
 
 ## 使用例
 

@@ -1,6 +1,6 @@
 # bench/bench_http_grpc.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 ## 目的
 
@@ -17,7 +17,15 @@ CelestialTree イベント追跡システムの異なる転送プロトコル（
 3 つのシナリオは同一のグラフ構造を共有する：
 
 ```python
-task_splitter = TaskSplitter("splitter")
+from typing import Any
+
+from celestialflow import TaskChain, TaskSplitter, TaskExecutor
+
+
+def no_op(n: Any) -> Any:
+    return n
+
+task_splitter = TaskSplitter("splitter", no_op)
 process_node = TaskExecutor(
     "ProcessNoOp", no_op, execution_mode="thread", max_workers=50
 )
@@ -25,14 +33,14 @@ chain = TaskChain("bench_xxx", [task_splitter, process_node])
 ```
 
 - **グラフ構造**：`TaskSplitter → TaskExecutor` のシンプルなチェーン
-- **タスク**：`no_op` 恒等関数。入力は `{"splitter": [range(int(1e4))]}`
+- **タスク**：`no_op` 恒等関数。入力は `{"splitter": [range(10_000)]}`
 - **設定**：`TaskSplitter` はデフォルトの `execution_mode="serial"`（直列展開）を使用。`TaskExecutor` は `execution_mode="thread"`、`max_workers=50` を明示的に設定
 - **計時**：`start_perf = time.perf_counter()` を `chain.run()` の前に、`end_time = time.perf_counter()` をその後に置き、`print(f"{シナリオ名}: {end_time - start_perf}")` で直接出力する。複数ラウンドの統計は取らない
 
 ## 主要設定
 
 - `ctree_host`、`ctree_http_port`、`ctree_grpc_port` は `load_dotenv()` により `.env` から読み込み、デフォルト値はそれぞれ `127.0.0.1`、`7777`、`7778`
-- `bench_no_ctree` にはコメントアウトされた `# chain.set_ctree(False)` の行が残っているが、現在は有効化されていない
+- `bench_no_ctree` は `chain.set_ctree()` をまったく呼び出さないため、グラフ内の各ノードは初期化時の `LocalEventClient` をそのまま使用する
 
 ## 発生し得る問題
 
@@ -90,7 +98,7 @@ def main():
 
 ### タスク規模の調整
 
-`TaskSplitter` が `range(1e4)` を展開するため、より大きくまたは小さく変更できる：
+`TaskSplitter` が `range(10_000)` を展開するため、より大きくまたは小さく変更できる：
 
 ```python
 # 素早く検証（少量タスク）

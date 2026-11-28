@@ -1,199 +1,178 @@
 # src/celestialflow/ticker/core_ticker.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`core_ticker.py` defines `Ticker`: a time-driven ticker. In a dedicated daemon thread it anchors scheduled fire times on `time.monotonic()`, constructs a `TickEvent` on every tick, and hands it to the root handler (usually a `TickHub`).
+`core_ticker.py` defines `Ticker`: the **timer leaf** of the tick tree, plus the module-level validation function `ensure_tick_period()`.
+
+`Ticker` itself produces no ticks and holds no thread. Time is produced by `TickClock` in [`core_clock.py`](./core_clock.py) and dispatched layer by layer through `TickHub` in [`core_hub.py`](./core_hub.py). `Ticker` only declares two things:
+
+1. **how many ticks apart it cares** (`tick_period`);
+2. **what to do when a tick arrives** (`on_tick()`).
 
 ## Ticker
 
 ```python
 class Ticker:
-    def __init__(
-        self,
-        interval: float,
-        handler: TickHandler,
-        *,
-        name: str = "ticker",
-    ) -> None: ...
+    tick_period: int = 1
 
+    def should_tick(self, event: TickEvent) -> bool: ...
+    def set_tick_period(self, tick_period: int) -> None: ...
+    def on_tick(self, event: TickEvent) -> None: ...
     def start(self) -> None: ...
     def stop(self) -> None: ...
-    def is_running(self) -> bool: ...
-    def get_interval(self) -> float: ...
-    def set_interval(self, interval: float) -> None: ...
+    def handle_exception(self, exception: Exception) -> None: ...
 ```
 
-| Parameter | Description |
+| Member | Description |
 |------|------|
-| `interval` | Base interval in seconds, must be positive |
-| `handler` | Root handler, usually a `TickHub` |
-| `name` | Background thread name, default `"ticker"` |
+| `tick_period` | Class attribute, default `1` (fires every tick). `TickHub` filters by it before dispatch, so implementers do not need to count ticks themselves |
+| `should_tick(event)` | Filter formula: `(event.seq - 1) % self.tick_period == 0` |
+| `set_tick_period(tick_period)` | Sets a new tick count, effective from the next tick; raises `ConfigurationError` when it is less than `1` |
+| `on_tick(event)` | Tick callback, empty by default; subclasses usually override only this |
+| `start()` | Acquires and starts the resources held by this ticker; empty by default, must be idempotent |
+| `stop()` | Releases and closes the resources held by this ticker; empty by default, must be idempotent |
+| `handle_exception(exception)` | Handling when the tick callback raises; by default `traceback.print_exception()` prints to standard error |
 
-Construction-time validation:
-
-- `interval <= 0` → `ConfigurationError("ticker interval must be positive, got ...")`;
-- `handler.tick_period < 1` → `validate_tick_period()` raises `ConfigurationError`.
-
-## Lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Created: __init__
-    Created --> Running: start()
-    Running --> Running: start() (thread already alive, no duplicate creation)
-    Running --> Stopped: stop()
-    Stopped --> Running: start()
-    Stopped --> [*]
-```
-
-| Method | Behavior |
-|------|------|
-| `start()` | Calls `_before_start()` first; if the background thread does not exist or has died, resets `_stopped=False` under the protection of a `Condition`, then creates and starts the daemon thread |
-| `stop()` | Returns immediately if never started (`_thread is None`); otherwise sets `_stopped=True` and calls `notify_all()` to wake the waiting thread, then `join(timeout=5.0)`; if the thread is still alive it raises `RuntimeStateError`, finally sets `_thread=None` and calls `_after_stop()` |
-| `is_running()` | `_thread is not None and _thread.is_alive()` |
-| `get_interval()` | Reads the current base interval under the protection of the `Condition` |
-| `set_interval(interval)` | Validates that it is positive, then updates the interval under the protection of the `Condition` and calls `notify_all()`; it takes effect from the next tick |
-
-> Every call to `start()` executes `_before_start()`, even when the thread is already running. If a custom subclass performs resource initialization in that hook, it must guarantee idempotency.
-
-## Scheduling Algorithm
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Thread as background thread _run
-    participant Cond as Condition
-    participant H as root handler
-
-    Thread->>Thread: seq = 0<br/>prev_fire = time.monotonic()
-    loop every tick
-        Thread->>Cond: compute next_deadline = prev_fire + interval<br/>wait(timeout)
-        Cond-->>Thread: timeout / set_interval / stop wake-up
-        alt _stopped
-            Thread-->>Thread: return, thread ends
-        end
-        Thread->>Thread: re-read interval<br/>continue if not due yet
-        Thread->>Thread: fired = monotonic()<br/>scheduled = prev_fire + interval
-        Thread->>Thread: lateness = fired - scheduled<br/>skipped = int(lateness // interval)
-        Thread->>Thread: prev_fire = scheduled + skipped * interval<br/>seq += 1
-        Thread->>H: should_tick(event)?
-        alt hit
-            Thread->>H: on_tick(event)
-        else miss
-            Thread->>Thread: skip this dispatch
-        end
-    end
-```
-
-### Key Points
-
-| Behavior | Description |
-|------|------|
-| **The first tick is delayed by one period** | `prev_fire` is initialized to the current `monotonic()` when the thread starts, so the first fire happens `interval` seconds later |
-| **Scheduled-time anchoring** | The target time of each tick is `prev_fire + interval`, not "actual end time of the previous tick + interval" |
-| **No catch-up** | If processing causes `lateness > 0`, then `skipped = int(lateness // interval)` and `prev_fire` advances directly to `scheduled + skipped × interval`; missed ticks are not back-filled in bursts |
-| **Delay shorter than one period** | `skipped=0`, and the delay only shows up in `TickEvent.drift` |
-| **Dynamic speed adjustment** | `set_interval()` wakes the wait; the loop re-reads `_interval` and recomputes the deadline, taking effect from the next tick |
-| **Inline execution** | The root handler runs synchronously in the current thread; a slow handler delays subsequent ticks |
-
-### Skipped-Tick Example
+### Filter Formula
 
 ```text
-interval = 1.0
-prev_fire = 0.0
-
-scheduled 1.0s, actually fired at 1.2s: lateness=0.2, skipped=0
-    prev_fire = 1.0, next tick scheduled at 2.0s
-
-scheduled 2.0s, actually fired at 4.3s (handler took 3.1s): lateness=2.3, skipped=2
-    prev_fire = 2.0 + 2×1.0 = 4.0, next tick scheduled at 5.0s
-    —— the 2 periods between 2.0~4.0 are skipped outright
+hit condition: (seq - 1) % tick_period == 0
 ```
 
-## Exception Isolation
+| `tick_period` | Hit `seq` | Actual Period (clock `interval = 1.0`) |
+|:-------------:|:------------:|:--------------------------------:|
+| 1 | 1, 2, 3, 4, 5, 6, … | 1 second |
+| 2 | 1, 3, 5, 7, 9, … | 2 seconds |
+| 3 | 1, 4, 7, 10, … | 3 seconds |
+| 5 | 1, 6, 11, 16, … | 5 seconds |
 
-The execution order of `_dispatch()`:
+> Tick 1 always hits, so a ticker does not need to wait an extra full period before starting to work; the phase anchor is fixed at `seq == 1`.
 
-1. `handler.should_tick(event)` returns `False` → the handler is not called for the current tick;
-2. Otherwise `try: handler.on_tick(event)`;
-3. After catching an exception, call `handler.handle_exception(exception)`.
+### Runtime Speed Adjustment
 
-Failure isolation has two layers:
+`TickHub` / `TickClock` re-read `tick_period` before dispatch, so a change takes effect without restarting the clock:
 
-| Layer | Behavior |
+```python
+ticker.set_tick_period(5)   # effective from the next tick
+```
+
+Because filtering is still based on `seq`, the phase is re-anchored to `seq == 1` after the change. For example, changing from `tick_period=3` to `5` makes subsequent hits `1, 6, 11, …` rather than continuing to accumulate from the current sequence number.
+
+> You can also assign to `tick_period` directly, but that bypasses validation; if you assign `0`, `should_tick()` raises `ZeroDivisionError` because of the modulo operation. Always prefer `set_tick_period()`.
+
+### Resource Lifecycle
+
+`start()` / `stop()` are **resource hooks**, not tick start/stop:
+
+- `TickHub.start()` calls sub-tickers' `start()` in registration order when starting;
+- `TickHub.stop()` calls sub-tickers' `stop()` in **reverse** registration order when stopping;
+- Tickers that need resources such as HTTP sessions or file handles should override these two methods and guarantee idempotency;
+- If `start()` fails, no half-initialized state should remain; `TickHub` rolls back the already-started tickers and re-raises the exception.
+
+### Exception Handling Contract
+
+| Scenario | Behavior |
 |------|------|
-| First layer | An exception thrown by a handler's `on_tick()` is handed to its own `handle_exception()` |
-| Second layer | If `handle_exception()` raises again, the exception escapes `_dispatch()`; the root handler is usually a `TickHub`, and `Ticker` catches the exception and calls that hub's `handle_exception()` as the fallback, so the tick loop continues |
-| Thread termination | If the root handler is not a `TickHub` and its `handle_exception()` also raises, the exception terminates the background thread |
+| `on_tick()` raises (ticker inside a hub) | Caught by the owning `TickHub`, which calls that ticker's `handle_exception()` |
+| `on_tick()` raises (ticker is the clock root) | Caught by `TickClock`, which calls that ticker's `handle_exception()` |
+| `handle_exception()` itself raises again (ticker inside a hub) | The exception is handed to the owning hub's `handle_exception()` as the fallback |
+| `handle_exception()` itself raises again (ticker is the clock root) | `TickClock` prints a traceback and keeps running; the clock is not terminated |
+| Default implementation | `traceback.print_exception(exception)`, does not terminate dispatch |
 
-> `_run()` does not wrap another `try` around `_dispatch()`, so the second-layer fallback relies entirely on the root handler's `handle_exception()`.
+To collect exceptions instead of printing them, simply override `handle_exception()`:
+
+```python
+from celestialflow.ticker import Ticker
+
+
+class CollectingTicker(Ticker):
+    def __init__(self) -> None:
+        self.errors: list[Exception] = []
+
+    def handle_exception(self, exception: Exception) -> None:
+        self.errors.append(exception)
+```
+
+## ensure_tick_period
+
+```python
+def ensure_tick_period(tick_period: int) -> None: ...
+```
+
+Validates `tick_period >= 1`, otherwise raises:
+
+```text
+ConfigurationError: tick_period must be a positive integer, got <value>
+```
+
+Callers:
+
+- `Ticker.set_tick_period()`: validates before writing;
+- `TickHub.add_ticker()`: validates when registering a sub-ticker.
+
+> This function is for internal use in this package only and is not re-exported by `celestialflow.ticker.__init__`. Custom assembly code that really needs to reuse it should import it from `celestialflow.ticker.core_ticker` directly.
 
 ## Usage Example
 
+The example below starts no background thread and directly validates `should_tick()` and runtime speed adjustment:
+
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class RecordingTicker(Ticker):
+    tick_period = 3
+
     def __init__(self) -> None:
-        self.seqs: list[int] = []
+        self.hits: list[int] = []
 
     def on_tick(self, event: TickEvent) -> None:
-        self.seqs.append(event.seq)
+        self.hits.append(event.seq)
 
 
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
+def make_event(seq: int) -> TickEvent:
+    return TickEvent(seq=seq, fired_at=float(seq - 1), wall_time=0.0)
 
-ticker = Ticker(0.1, hub, name="demo-ticker")
-print(ticker.is_running())  # False
-ticker.start()
-print(ticker.is_running())  # True
 
-time.sleep(0.35)
-ticker.stop()
-print("ticks fired:", len(handler.seqs))
-print("sample intervals:", handler.seqs[:5])
+ticker = RecordingTicker()
+for seq in range(1, 8):
+    event = make_event(seq)
+    if ticker.should_tick(event):
+        ticker.on_tick(event)
+
+print(ticker.hits)  # [1, 4, 7]
+
+ticker.set_tick_period(2)
+print([seq for seq in range(1, 7) if ticker.should_tick(make_event(seq))])
+# [1, 3, 5]
 ```
 
-Dynamic speed adjustment:
+Overriding the resource hooks to manage an external connection:
 
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class SessionTicker(Ticker):
     def __init__(self) -> None:
-        self.times: list[float] = []
+        self._session = None
+
+    def start(self) -> None:
+        if self._session is None:
+            self._session = object()  # replace with a real connection
+
+    def stop(self) -> None:
+        self._session = None
 
     def on_tick(self, event: TickEvent) -> None:
-        self.times.append(event.fired_at)
-
-
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
-
-ticker = Ticker(0.2, hub)
-ticker.start()
-time.sleep(0.25)
-ticker.set_interval(0.1)   # use the new interval from the next tick
-time.sleep(0.25)
-ticker.stop()
-
-print("base interval:", ticker.get_interval())
+        if self._session is not None:
+            ...
 ```
 
 ## Notes
 
-1. **Daemon thread**: the `Ticker` thread is `daemon=True`, so it does not block main-program exit; still, normal finalization should call `stop()` explicitly.
-2. **Stop timeout**: `join` waits at most `5.0` seconds; if a handler blocks for a long time, `stop()` raises `RuntimeStateError` and does not execute `_after_stop()`; calling `stop()` again retries.
-3. **Repeated `start()` is safe**: no second thread is created while the thread is alive; `_before_start()` is still called.
-4. **The thread object is not reusable after `stop()`**: `stop()` sets `_thread` to `None`, so calling `start()` again creates a new thread; `seq` also restarts from `1`.
-5. **Handlers run serially**: for concurrent consumption, let `on_tick()` only write to a queue and process it in an independent consumer.
-6. **Decoupled from `funnel`**: `Ticker` does not depend on `BaseSpout` / `BaseInlet`; when asynchronous persistence or pushing is needed, compose the corresponding objects inside the handler.
+1. **Tickers do not produce time**: they only declare a frequency and a callback; the first fire, skipped ticks, and other scheduling behavior are handled by `TickClock`.
+2. **`tick_period` is a tick count, not seconds**: actual seconds = `TickClock.interval × tick_period`.
+3. **Speed adjustments take effect immediately**: the dispatch path re-reads the attribute on every tick, so no clock restart is needed.
+4. **Exceptions are not swallowed silently**: by default they are only printed; if reporting or statistics are needed, override `handle_exception()`, and be careful not to let that callback raise again.
+5. **Base-class callbacks are all empty implementations**: after inheriting `Ticker` you usually only need to override `on_tick()`; override `start()` / `stop()` only when resources are involved.

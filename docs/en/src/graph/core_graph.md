@@ -1,6 +1,6 @@
 # src/celestialflow/graph/core_graph.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `TaskGraph` is CelestialFlow's core scheduler, responsible for managing a set of task nodes (`BaseTaskNode` derivative objects; the public API includes `TaskExecutor`, `TaskSplitter`, `TaskRouter`), their dependency relationships, execution flow, and lifecycle.
 
@@ -9,6 +9,14 @@
 ## Key Data Structures
 
 `TaskGraph` internally uses `node_dict: dict[str, AnyTaskNode]` to maintain the mapping for all nodes. Queue connections are established during the `connect()` phase via each node's `connect_to()`. Graph analysis is based on an internally maintained `OrderGraph` instance (`self.order_graph`), whose `out_edges` / `in_edges` are reference views of the in/out adjacency lists.
+
+Besides the graph structure, `TaskGraph` also holds two runtime hubs:
+
+| Field | Type | Description |
+|------|------|------|
+| `observers` | `ObserverHub` | Graph-level observer hub; registered via `add_observer()`, injected into each node by `_inject_observers()` |
+| `tickers` | `TickHub` | Graph-level tick hub; registered via `add_ticker()`, collects each node's hub in `_inject_tickers()` |
+| `ctree_client` | `EventClient` | Graph-level shared event client; set via `set_ctree()` and distributed to nodes |
 
 All graph analysis results are **private fields** and can only be accessed through public methods:
 
@@ -79,7 +87,7 @@ After registration, `_analysis_dirty` is set to `True`, and the analysis is only
 ### connect
 
 ```python
-def connect[R](
+def connect(
     self,
     from_nodes: list[AnyTaskNode],
     to_nodes: list[AnyTaskNode],
@@ -167,6 +175,60 @@ def get_observers(self) -> ObserverHub:
     """Return the graph-level observer hub, so that collaborators other than nodes can publish events as observers."""
 ```
 
+## Tickers
+
+### add_ticker
+
+```python
+def add_ticker(self, ticker: Ticker) -> None:
+    """
+    Register a graph-level ticker.
+
+    A graph-level ticker receives the ticks of the entire graph run; this hub also
+    collects each node's own hub in run() / run_async(), so the graph-level get_tickers()
+    can recursively find node-level tickers.
+
+    :param ticker: The ticker instance to register
+    """
+```
+
+### get_tickers
+
+```python
+def get_tickers(self) -> TickHub:
+    """Return the graph-level tick hub; at runtime it contains the graph-level tickers and each node's hub."""
+```
+
+### _inject_tickers
+
+```python
+def _inject_tickers(self) -> None:
+    """
+    Collect each node's tick hub into the graph-level hub.
+
+    What is injected is the hub object itself, so adding/removing tickers on a node hub at
+    runtime is immediately covered by the graph-level clock. Repeated calls are idempotent:
+    already-registered node hubs are not added again, avoiding duplicate dispatch of the same tick.
+    """
+```
+
+`TaskGraph` itself **does not hold a clock**. It only holds a tick tree (`tickers` as the root, node hubs as branches); the time source is created and driven by the assembly layer's `TickClock` within the `run()` / `run_async()` context. `run()` / `run_async()` call `_inject_tickers()` before feeding in the initial tasks, so nodes are already connected to the graph-level tick when they start.
+
+```python
+from celestialflow import TaskGraph, Ticker, TickEvent
+
+class Countdown(Ticker):
+    """Print the tick sequence number every 2 ticks."""
+
+    tick_period = 2
+
+    def on_tick(self, event: TickEvent) -> None:
+        print(f"tick seq={event.seq}")
+
+graph = TaskGraph(name="TickerDemo")
+graph.add_ticker(Countdown())
+```
+
 ## Graph Analysis
 
 ### _build_analysis
@@ -191,6 +253,27 @@ Behavior highlights:
 
 ## Starting Execution
 
+### _run_resources
+
+```python
+def _run_resources(
+    self,
+    log_level: str,
+    interval: float,
+    report: ReportConfig | None,
+) -> AbstractContextManager[None]:
+    """
+    Choose the runtime resource entry point based on whether a reporting configuration is held.
+
+    Returns run_local_resources(...) when report is None;
+    otherwise returns run_reporting_resources(...), with the graph itself as the remote task injection target.
+    Both entry points also start the graph-level tick hub and clock; the reporting entry additionally
+    registers the reporting ticker into that hub.
+    """
+```
+
+`_run_resources()` only does the single job of "choosing the entry point"; the actual setup and teardown are performed by the two context managers in `assembly/core_run.py`; `run()` / `run_async()` manage the resource lifecycle uniformly via `with self._run_resources(...)`.
+
 ### run
 
 ```python
@@ -200,15 +283,18 @@ def run(
     *,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,  # default "INFO"
+    interval: float = DEFAULT_TICK_INTERVAL,  # default 1.0 second
     report: ReportConfig | None = None,
 ) -> None:
     """
     Run the task graph. Flow:
     1. Call _build_analysis() to build (or reuse) the graph analysis cache
     2. Call _inject_observers() to inject the graph-level observer hub
-    3. Within the run_graph_resources context, call inject_tasks(init_tasks_dict) to inject the initial tasks
-    4. When if_put_signal=True, call inject_terminations(self._source_names) to inject termination signals into source nodes
-    5. Call start() to launch execution
+    3. Call _inject_tickers() to collect the node tick hubs into the graph-level hub
+    4. Within the _run_resources(...) context:
+       a. inject_tasks(init_tasks_dict) injects the initial tasks
+       b. when if_put_signal=True, inject_terminations(self._source_names) injects termination signals into source nodes
+       c. start() launches execution
     """
 ```
 
@@ -219,10 +305,11 @@ Parameter descriptions:
 | `init_tasks_dict` | `Mapping[str, Iterable[Any]]` | required | Keys are node names, values are iterables of tasks for that node; each value is iterated only once |
 | `if_put_signal` | `bool` | `True` | Whether to automatically send termination signals to source nodes (`_source_names`) after injecting tasks |
 | `log_level` | `str` | `DEFAULT_LOG_LEVEL` (`"INFO"`) | Log filter level for `LogObserver`; case-insensitive, leading/trailing whitespace is ignored |
+| `interval` | `float` | `DEFAULT_TICK_INTERVAL` (`1.0` second) | Clock base period; each ticker scales the actual period by its own `tick_period` |
 | `report` | `ReportConfig \| None` | `None` | Remote reporting configuration; `None` means no reporting |
 
 - The injection phase is handled by `inject_tasks()` / `inject_terminations()`: both first make a best effort to inject into nodes that exist in the graph, and then uniformly raise `UnknownNodeError` for unknown nodes, so a single unknown node will not cause data already injected into the other nodes to be discarded.
-- `raises InvalidOptionError`: When `log_level` is not in the allowed set of levels (raised by `normalize_log_level()` inside `run_graph_resources`).
+- `raises InvalidOptionError`: When `log_level` is not in the allowed set of levels (raised by `normalize_log_level()` inside the context selected by `_run_resources()`).
 - Runtime exceptions (including the `UnknownNodeError` raised during the injection phase, execution-phase exceptions, and teardown-phase exceptions) are collected into `error_list` and finally raised as `ExceptionGroup("Errors occurred during run", ...)`.
 
 ```python
@@ -240,7 +327,12 @@ graph.run(
 )
 ```
 
-Runtime observer injection, global funnel observer registration, and the start/stop of the `lifecycle` / `log` spouts are all managed uniformly by the `run_graph_resources` context. When `report` is enabled, that context also registers `PushInlet` / `PushSnapshotHandler`, starts `PushSpout` and the ticker, pushes state snapshots per tick, and pulls pending tasks to inject from the remote end.
+Runtime observer injection, the creation and start/stop of the `metrics` / `lifecycle` / `log` observers, and the driving of the tick clock are all managed uniformly by the context selected by `_run_resources()`:
+
+- `report=None`: calls `run_local_resources()`, registers `MetricsObserver` / `LifecycleObserver` / `LogObserver`, and drives the graph-level tick hub with `TickClock(interval, self.tickers)`.
+- `report=ReportConfig(...)`: calls `run_reporting_resources()`, additionally creates `PushObserver` on that basis, and registers `SnapshotTicker` (pushes state snapshots per tick) and `InjectionTicker` (pulls injected tasks from the remote end per tick) into the graph-level tick hub.
+
+The teardown order is fixed as `clock.stop()` → `tickers.stop()` → `observers.stop()`, ensuring that no more snapshots are enqueued before the push channel is closed.
 
 ### run_async
 
@@ -251,9 +343,10 @@ async def run_async(
     *,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,
+    interval: float = DEFAULT_TICK_INTERVAL,
     report: ReportConfig | None = None,
 ) -> None:
-    """Async version of run(); calls start_async() after injection. Parameter meanings are the same as run()."""
+    """Async version of run(); calls start_async() after injection. The parameters and the meaning of the resource context are the same as run()."""
 ```
 
 ### restore_db
@@ -267,6 +360,7 @@ def restore_db(
     filter_by_error_type: bool = False,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,
+    interval: float = DEFAULT_TICK_INTERVAL,
     report: ReportConfig | None = None,
 ) -> None:
     """
@@ -279,6 +373,7 @@ def restore_db(
         ``retry_exceptions``, default ``False``
     :param if_put_signal: Whether to re-send the termination signal to all source nodes after restoring task injection, default True
     :param log_level: Log filter level, defaults to ``DEFAULT_LOG_LEVEL``
+    :param interval: Clock base period (seconds), defaults to ``DEFAULT_TICK_INTERVAL``
     :param report: Remote reporting configuration; ``None`` means no reporting, default ``None``
     """
 ```
@@ -288,7 +383,7 @@ Restore flow:
 1. Call `load_tasks_grouped_by_node(db_path, statuses)` (from `persist.util_sqlite`) to obtain `{node name: [records, ...]}`.
 2. While iterating over each group of records, if the node name is not in `self.node_dict`, `continue` and skip it — that is, **tasks are no longer replayed for nodes that no longer exist in the graph**, avoiding injection failures caused by stale records after topology changes.
 3. When `filter_by_error_type=True`, filter `error_type` by `node.get_retry_error_type_names()`; records with `status == "pending"` are always kept.
-4. Aggregate into `tasks` and then reuse `run()`, passing `if_put_signal` / `log_level` / `report` through unchanged.
+4. Aggregate into `tasks` and then reuse `run()`, passing `if_put_signal` / `log_level` / `interval` / `report` through unchanged.
 
 > Since step 2 only skips instead of raising an error, if the node names in the database do not match the current graph during recovery, the extra records are silently discarded; please verify that the graph structure matches the persisted data.
 
@@ -341,8 +436,10 @@ async def start_async(self) -> None:
 ```python
 def _prepare_start(self) -> None:
     """
-    Pre-start preparation: broadcast GraphStartEvent to the graph-level observer hub (observers.on_event(...)).
-    start_time takes time.time() at the moment of the call; is_dag is fetched on the fly via self.is_dag().
+    Pre-start preparation: graph analysis, necessary warnings, and starting runtime resources.
+
+    This method creates runtime resources such as threads and file handles; callers should ensure that
+    _finish_start() is executed in a finally block to complete the teardown.
     """
 
 
@@ -357,7 +454,7 @@ The `GraphStartEvent` fields broadcast by `_prepare_start()` via `observers.on_e
 
 In `_finish_start()`, `elapsed` is computed as `time.perf_counter() - start_perf`, and `self.threads` is cleared after finishing.
 
-The start/stop of the `lifecycle` / `log` related spouts and ticker is managed uniformly by the outer `run_graph_resources`; this method is only responsible for the graph object's own finalization logic.
+The start/stop of the `lifecycle` / `log` observers and the tick clock is managed uniformly by the outer `_run_resources()` context; this method is only responsible for the graph object's own finalization logic.
 
 ### _execute_nodes_serial / _execute_nodes_thread / _execute_nodes_async
 
@@ -405,6 +502,7 @@ async def _execute_node_async(self, node: AnyTaskNode) -> None:
 | `get_layers()` | `dict[int, list[str]]` | `{layer: list of node names}` (triggers graph analysis on demand before returning) |
 | `get_order_graph()` | `OrderGraph` | Internal ordered directed graph instance |
 | `get_observers()` | `ObserverHub` | Graph-level observer hub |
+| `get_tickers()` | `TickHub` | Graph-level tick hub (contains node hubs at runtime) |
 
 ```python
 from celestialflow import TaskExecutor, TaskGraph
@@ -444,7 +542,7 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
     """
 ```
 
-> `inject_tasks` / `inject_terminations` adopt a "best-effort injection first, centralized error reporting later" strategy, so a single unknown node will not cause the tasks/termination signals of other nodes to be dropped. These two interfaces are the landing points for runtime remote injection (`PushInlet` in `run_graph_resources`).
+> `inject_tasks` / `inject_terminations` adopt a "best-effort injection first, centralized error reporting later" strategy, so a single unknown node will not cause the tasks/termination signals of other nodes to be dropped. These two interfaces are the landing points for runtime remote injection (`InjectionTicker` in the reporting entry point).
 
 ### get_node_meta Description
 
@@ -486,9 +584,10 @@ flowchart TD
     FINISH -->|drain_task_queue| DRAIN[Collect unconsumed tasks]
     DRAIN --> END[Graph execution complete]
 
-    RUN[run / run_async] -->|_build_analysis + _inject_observers| RES[run_graph_resources]
+    RUN[run / run_async] -->|_build_analysis<br/>_inject_observers<br/>_inject_tickers| RES[_run_resources<br/>→ run_local_resources / run_reporting_resources]
     RES -->|inject_tasks| PUT[node.put_task]
     RES -->|inject_terminations| SIGNAL[Source node termination signals]
+    RES -->|driven by TickClock| TICK[Graph-level TickHub<br/>including node hubs]
 ```
 
 ## Graph Execution Modes in Detail

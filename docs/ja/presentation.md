@@ -1,6 +1,6 @@
 # CelestialFlow 技術共有
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ---
 
@@ -11,7 +11,7 @@
 **次世代 Python タスクオーケストレーションエンジン**
 
 - 軽量 · グラフ駆動 · 高性能 · 可観測
-- バージョン 3.3.1 | Python 3.12+
+- バージョン 3.3.5 | Python 3.12+
 - DAG / 循環グラフ / 分散実行 / 可観測実行チェーンをサポート
 
 ---
@@ -43,7 +43,7 @@
 - **多次元実行モデル**：グラフ級 (serial/thread/async) × ノード級 (serial/thread/async) の組み合わせ
 - **外部連携サンプル**：通常の `TaskExecutor` で Redis / Go Worker などの外部システムに接続可能
 - **イベントソース**：CelestialTree 統合、タスクの全ライフサイクルを追跡可能
-- **状態レポートチェーン**：`PushInlet`/`PushSpout` と `celestialflow-web` サービスによる状態と制御命令の交換
+- **状態レポートチェーン**：`PushObserver`（内部で `PushInlet` → `PushSpout`）と `SnapshotTicker` / `InjectionTicker` を介して `celestialflow-web` サービスと状態および制御命令を交換
 - **ゼロプラットフォーム依存**：`pip install celestialflow`、1行のコードで実行可能
 
 ---
@@ -98,7 +98,7 @@ graph TB
     end
 
     subgraph 外部サービス
-        N[PushInlet / PushSpout]
+        N[PushObserver<br/>PushInlet → PushSpout]
         O[HTTP API]
     end
 
@@ -108,7 +108,7 @@ graph TB
 ```
 
 備考：
-上から下へ：ユーザーがグラフ構造を定義 → フレームワークがリソースと分析を初期化 → スケジュールモードに従って実行 → ランタイム基盤がキュー、指標、ログを提供 → `PushInlet`/`PushSpout` がオプションで外部サービスに状態を同期。
+上から下へ：ユーザーがグラフ構造を定義 → フレームワークがリソースと分析を初期化 → スケジュールモードに従って実行 → ランタイム基盤がキュー、指標、ログを提供 → `PushObserver` とスナップショット/注入 ticker がオプションで外部サービスに状態を同期。
 
 ---
 
@@ -299,14 +299,14 @@ sequenceDiagram
 
 - **CelestialTree**：階層的イベント追跡システム（独立プロジェクト `celestialtree`、追加インストールが必要）
 - **統合ポイント**：
-  - `TaskExecutor.set_ctree(ctree_client)` で外部イベントクライアントを注入
+  - `TaskGraph.set_ctree(ctree_client)` / `TaskExecutor.set_ctree(ctree_client)` で外部イベントクライアントを注入
   - デフォルトで `LocalEventClient()` を使用し、CelestialTree サービスに依存しない
   - `TaskEnvelope.id` が CelestialTree イベント ID を保存
   - `TerminationSignal.id` / `TerminationIdPool.ids` が終了イベントを伝播
 
 - **追跡粒度**：
   - 各タスクのカプセル化時に一意のイベント ID を取得
-  - Splitter 分割 → 子イベントが親イベントに関連付け
+  - Splitter / Router が派生させた下流タスクは `TaskInputEvent.parent_ids` で入力イベントに関連付けられる
   - 終了信号マージ → イベント ID プール集約
   - 全リンクが入力から完了まで遡及可能
 
@@ -351,7 +351,7 @@ graph LR
 
 - **ログレベル**：`TRACE(0) → DEBUG(10) → SUCCESS(20) → INFO(30) → WARNING(40) → ERROR(50) → CRITICAL(60)`
 
-- **エラー永続化**：SQLite 形式、`node`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` などのフィールドを含む
+- **エラー永続化**：SQLite は `status`（現在の状態スナップショット）+ `events` / `event_parents`（イベント台帳と血縁）の 3 テーブルを採用する；状態レコードは `node`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` などのフィールドを含み、`input_event_id` / `current_event_id` で入力イベントと現在のイベントの識別を区別する
 
 - **エラー分析ツール**：`load_task_error_records()`、`load_task_result_records()`、`load_tasks_grouped_by_node()` で次元ごとに失敗/成功タスクを読み取り集約
 
@@ -392,12 +392,12 @@ CelestialFlowError (基底クラス)
 
 | 層 | 技術 | 用途 |
 |----|------|------|
-| ランタイム側 | `PushInlet`/`PushSpout` | グラフメタ情報、セッション終了、エラー、状態スナップショットをプッシュ |
+| ランタイム側 | `PushObserver` / `PushInlet` / `PushSpout` | `PushObserver` がグラフメタ情報、セッション終了、エラー、終態スナップショットをプッシュ；`SnapshotTicker` が周期的に状態スナップショットをプッシュ；`InjectionTicker` が注入をプル |
 | プロトコル | HTTP + JSON | push / pull インターフェースで双方向同期 |
 | 制御側 | 外部サービス | 注入タスクと終了信号を返却 |
 | ストレージ側 | SQLite + ログ | エラーレコードと構造化ログの永続化は主リポジトリが担当 |
 
-- **主リポジトリの責務**：`PushSpout` が周期的にプッシュ、`InjectionHandler` が注入をプル、`PushSnapshotHandler` がスナップショットを投影
+- **主リポジトリの責務**：`PushObserver` がイベントを統一的に翻訳してエンキューし、`PushSpout` が HTTP 送信を担当し、`SnapshotTicker` が周期的スナップショットを提供し、`InjectionTicker` がタスク注入をポーリングする
 - **外部サービスの責務**：状態データを消費し、必要に応じて監視画面やコンソールを提供
 
 ---
@@ -411,8 +411,8 @@ CelestialFlowError (基底クラス)
 - `session_id` でセッションを識別し、サーバー側がこれに基づいてセッションを区別/終了
 
 **2. エラー同期**
-- `event_id` ベースでエラーレコードを増分プッシュ
-- ローカルの fallback sqlite をエラーデータソースとして再利用
+- イベント ID に基づいてエラーレコードを増分プッシュ
+- ローカルの lifecycle SQLite をエラーデータソースとして再利用
 
 **3. タスク注入**
 - リモートサービスから注入待ちタスクと終了信号をプル
@@ -432,7 +432,7 @@ CelestialFlowError (基底クラス)
 | Push | `/api/shutdown_session` | セッション終了を通知 |
 | Pull | `/api/pull_injection` | 注入待ちタスクと終了信号 |
 
-- **主リポジトリには Web フロントエンドを内蔵しない**：ここでは `PushInlet`/`PushSpout` が実際に使用する同期インターフェースのみを定義
+- **主リポジトリには Web フロントエンドを内蔵しない**：ここでは `PushObserver` / `PushInlet` / `PushSpout` が実際に使用する同期インターフェースのみを定義
 - **インターフェース設計目標**：外部サービスが監視パネル、コンソール、監査システムを自由に実装できるようにする
 
 ---
@@ -655,7 +655,7 @@ graph LR
   - Spout-Inlet パターン、`_handle_record()` を実装するだけで出力先をカスタマイズ可能
 
 - **状態レポートチェーン交換可能**
-  - `PushInlet`/`PushSpout` の push / pull プロトコルのみを規定
+  - `PushObserver` が `PushInlet` / `PushSpout` を経由して使用する push / pull プロトコルのみを規定
   - 外部サービスは主リポジトリと強く結合せず独立に進化可能
 
 ---

@@ -1,6 +1,6 @@
 # src/celestialflow/graph/core_graph.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 `TaskGraph` は CelestialFlow のコアスケジューラであり、一連のタスクノード（`BaseTaskNode` 派生オブジェクト、パブリック API は `TaskExecutor`、`TaskSplitter`、`TaskRouter`）の依存関係、実行フロー、ライフサイクルを管理します。
 
@@ -9,6 +9,14 @@
 ## 主要データ構造
 
 `TaskGraph` は内部で `node_dict: dict[str, AnyTaskNode]` を使用して全ノードのマッピングを保持し、キュー接続は `connect()` フェーズでノードの `connect_to()` を通じて確立されます。グラフ分析は内部で維持される `OrderGraph` インスタンス（`self.order_graph`）に基づき、その `out_edges` / `in_edges` は入辺・出辺隣接テーブルの参照ビューです。
+
+グラフ構造のほか、`TaskGraph` は 2 つの実行期 hub を保持します:
+
+| フィールド | 型 | 説明 |
+|------|------|------|
+| `observers` | `ObserverHub` | グラフレベル観測者 hub；`add_observer()` で登録し、`_inject_observers()` が各ノードへ注入 |
+| `tickers` | `TickHub` | グラフレベルティック hub；`add_ticker()` で登録し、`_inject_tickers()` が各ノードの hub を収容 |
+| `ctree_client` | `EventClient` | グラフレベル共有イベントクライアント；`set_ctree()` で設定しノードへ下位配信 |
 
 グラフ分析結果はすべて**プライベートフィールド**であり、公開メソッドを通じてのみアクセスできます：
 
@@ -79,7 +87,7 @@ def set_nodes(self, nodes: list[AnyTaskNode]) -> None:
 ### connect
 
 ```python
-def connect[R](
+def connect(
     self,
     from_nodes: list[AnyTaskNode],
     to_nodes: list[AnyTaskNode],
@@ -165,6 +173,58 @@ def get_observers(self) -> ObserverHub:
     """グラフレベル観測者 hub を返します。ノード以外の協作者が観測者としてイベントを公開するために使用します。"""
 ```
 
+## ティッカー
+
+### add_ticker
+
+```python
+def add_ticker(self, ticker: Ticker) -> None:
+    """
+    グラフレベル ticker を登録します。
+
+    グラフレベル ticker はグラフ実行期間全体のティックを受信します；この hub は run() / run_async()
+    内で各ノード自身の hub も収容するため、グラフレベルの get_tickers() は再帰的にノードレベルの ticker を見つけられます。
+
+    :param ticker: 登録する ticker インスタンス
+    """
+```
+
+### get_tickers
+
+```python
+def get_tickers(self) -> TickHub:
+    """グラフレベルティック hub を返します；実行期にはグラフレベル ticker と各ノードの hub を含みます。"""
+```
+
+### _inject_tickers
+
+```python
+def _inject_tickers(self) -> None:
+    """
+    各ノードのティック hub をグラフレベル hub に収容します。
+
+    注入されるのは hub オブジェクト自体であるため、実行期にノード hub へ ticker を追加・削除すると即座にグラフレベルクロックに反映されます。
+    重複呼び出しは冪等です：登録済みのノード hub は再度追加されず、同一ティックの重複配信を避けます。
+    """
+```
+
+`TaskGraph` 自身は**クロックを保持しません**。ティックツリー（`tickers` が根、ノード hub が枝）のみを保持し、時間源は組み立て層の `TickClock` が `run()` / `run_async()` コンテキストで作成・駆動します。`run()` / `run_async()` は初期タスクを注入する前に `_inject_tickers()` を呼び出すため、ノードは起動時点でグラフレベルティックに接続されています。
+
+```python
+from celestialflow import TaskGraph, Ticker, TickEvent
+
+class Countdown(Ticker):
+    """2 ティックごとにティック番号を出力します。"""
+
+    tick_period = 2
+
+    def on_tick(self, event: TickEvent) -> None:
+        print(f"tick seq={event.seq}")
+
+graph = TaskGraph(name="TickerDemo")
+graph.add_ticker(Countdown())
+```
+
 ## グラフ分析
 
 ### _build_analysis
@@ -189,6 +249,26 @@ def _build_analysis(self) -> None:
 
 ## 起動実行
 
+### _run_resources
+
+```python
+def _run_resources(
+    self,
+    log_level: str,
+    interval: float,
+    report: ReportConfig | None,
+) -> AbstractContextManager[None]:
+    """
+    レポート設定を保持しているかどうかで実行期リソースのエントリを選択します。
+
+    report is None の場合は run_local_resources(...) を返します；
+    それ以外は run_reporting_resources(...) を返し、グラフ自身をリモートタスク注入のターゲットとします。
+    どちらのエントリもグラフレベルのティック hub とクロックをまとめて起動します；レポート用エントリはさらにレポート ticker を該当 hub に登録します。
+    """
+```
+
+`_run_resources()` は「エントリの選択」だけを行い、実際の組み立てと後片付けは `assembly/core_run.py` 内の 2 つのコンテキストマネージャが担います；`run()` / `run_async()` は `with self._run_resources(...)` を通じてリソースのライフサイクルを一元管理します。
+
 ### run
 
 ```python
@@ -198,15 +278,18 @@ def run(
     *,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,  # デフォルト "INFO"
+    interval: float = DEFAULT_TICK_INTERVAL,  # デフォルト 1.0 秒
     report: ReportConfig | None = None,
 ) -> None:
     """
     タスクグラフを実行します。フロー：
     1. _build_analysis() を呼び出してグラフ分析キャッシュを構築（または再利用）
     2. _inject_observers() を呼び出してグラフレベル観測者 hub を注入
-    3. run_graph_resources コンテキスト内で inject_tasks(init_tasks_dict) を呼び出して初期タスクを注入
-    4. if_put_signal=True の場合、inject_terminations(self._source_names) を呼び出してソースノードに終了シグナルを注入
-    5. start() を呼び出して実行を起動
+    3. _inject_tickers() を呼び出してノードのティック hub をグラフレベル hub に収容
+    4. _run_resources(...) コンテキスト内で：
+       a. inject_tasks(init_tasks_dict) で初期タスクを注入
+       b. if_put_signal=True の場合、inject_terminations(self._source_names) でソースノードに終了シグナルを注入
+       c. start() で実行を起動
     """
 ```
 
@@ -217,10 +300,11 @@ def run(
 | `init_tasks_dict` | `Mapping[str, Iterable[Any]]` | 必須 | キーはノード名、値はそのノードのタスクの反復可能オブジェクト。各値は 1 回だけ走査される |
 | `if_put_signal` | `bool` | `True` | タスク注入後にソースノード（`_source_names`）へ自動的に終了シグナルを補送するかどうか |
 | `log_level` | `str` | `DEFAULT_LOG_LEVEL`（`"INFO"`） | `LogObserver` のログフィルタレベル。大文字小文字を区別せず、前後の空白は無視されます |
+| `interval` | `float` | `DEFAULT_TICK_INTERVAL`（`1.0` 秒） | クロックの基準周期；各 ticker は自身の `tick_period` で実際の周期をスケーリングします |
 | `report` | `ReportConfig \| None` | `None` | リモートレポート設定。`None` はレポートなし |
 
 - 注入フェーズは `inject_tasks()` / `inject_terminations()` が担います。どちらもまずグラフ内に存在するノードへ尽力して注入し、その後で未知ノードを一括して `UnknownNodeError` にします。そのため単一の未知ノードがあっても、その他のノードへ注入済みのデータが破棄されることはありません。
-- `raises InvalidOptionError`: `log_level` が許可されたレベルの集合に含まれない場合（`run_graph_resources` 内部の `normalize_log_level()` によって送出）。
+- `raises InvalidOptionError`: `log_level` が許可されたレベルの集合に含まれない場合（`_run_resources()` が選ぶコンテキスト内部の `normalize_log_level()` によって送出）。
 - 実行期の例外（注入フェーズで送出された `UnknownNodeError`、実行フェーズの例外、収尾フェーズの例外を含む）は `error_list` に収集され、最終的に `ExceptionGroup("Errors occurred during run", ...)` として送出されます。
 
 ```python
@@ -238,7 +322,12 @@ graph.run(
 )
 ```
 
-実行期の観測者注入、グローバル funnel 観測者の登録、`lifecycle` / `log` spout の起動停止は `run_graph_resources` コンテキストで一元的に管理されます。`report` を有効化すると、このコンテキストはさらに `PushInlet` / `PushSnapshotHandler` を登録し、`PushSpout` とメトロノームを起動して、拍ごとに状態スナップショットをプッシュし、リモートから注入待ちタスクを取得します。
+実行期の観測者注入、`metrics` / `lifecycle` / `log` 観測者の作成と起動停止、およびティッククロックの駆動は、`_run_resources()` が選択したコンテキストが一元管理します：
+
+- `report=None`：`run_local_resources()` を呼び出し、`MetricsObserver` / `LifecycleObserver` / `LogObserver` を登録し、`TickClock(interval, self.tickers)` でグラフレベルティック hub を駆動します。
+- `report=ReportConfig(...)`：`run_reporting_resources()` を呼び出し、その上でさらに `PushObserver` を作成し、`SnapshotTicker`（ティックごとに状態スナップショットをプッシュ）と `InjectionTicker`（ティックごとにリモートから注入タスクを取得）をグラフレベルティック hub に登録します。
+
+収尾の順序は `clock.stop()` → `tickers.stop()` → `observers.stop()` に固定され、プッシュチャネルが閉じる前にスナップショットがキューに入らないことを保証します。
 
 ### run_async
 
@@ -249,9 +338,10 @@ async def run_async(
     *,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,
+    interval: float = DEFAULT_TICK_INTERVAL,
     report: ReportConfig | None = None,
 ) -> None:
-    """run() の非同期バージョン。注入後に start_async() を呼び出します。パラメータの意味は run() と同じです。"""
+    """run() の非同期バージョン。注入後に start_async() を呼び出します。パラメータとリソースコンテキストの意味は run() と同じです。"""
 ```
 
 ### restore_db
@@ -265,6 +355,7 @@ def restore_db(
     filter_by_error_type: bool = False,
     if_put_signal: bool = True,
     log_level: str = DEFAULT_LOG_LEVEL,
+    interval: float = DEFAULT_TICK_INTERVAL,
     report: ReportConfig | None = None,
 ) -> None:
     """
@@ -276,6 +367,7 @@ def restore_db(
         デフォルト ``False``
     :param if_put_signal: 復元タスクの注入後にすべてのソースノードへ終了シグナルを再送するかどうか。デフォルト True
     :param log_level: ログフィルタレベル。デフォルト ``DEFAULT_LOG_LEVEL``
+    :param interval: クロックの基準周期（秒）。デフォルト ``DEFAULT_TICK_INTERVAL``
     :param report: リモートレポート設定。``None`` はレポートなし。デフォルト ``None``
     """
 ```
@@ -285,7 +377,7 @@ def restore_db(
 1. `load_tasks_grouped_by_node(db_path, statuses)`（`persist.util_sqlite` 由来）を呼び出して `{ノード名: [レコード, ...]}` を取得します。
 2. 各グループのレコードを反復する際、ノード名が `self.node_dict` に存在しない場合は `continue` でスキップします。すなわち**もはやグラフ内に存在しないノードへタスクを再生しません**。トポロジ変更後の古いレコードによる注入失敗を回避するためです。
 3. `filter_by_error_type=True` の場合、`node.get_retry_error_type_names()` で `error_type` をフィルタリングします。`status == "pending"` のレコードは常に保持されます。
-4. `tasks` に集約した後に `run()` を再利用し、`if_put_signal` / `log_level` / `report` をそのまま透過させます。
+4. `tasks` に集約した後に `run()` を再利用し、`if_put_signal` / `log_level` / `interval` / `report` をそのまま透過させます。
 
 > ステップ 2 がスキップのみでエラーを出さないため、復元時にデータベース内のノード名が現在のグラフと一致しない場合、余分なレコードは静かに破棄されます。グラフ構造と永続化データが一致していることを自身で確認してください。
 
@@ -338,23 +430,25 @@ async def start_async(self) -> None:
 ```python
 def _prepare_start(self) -> None:
     """
-    起動前準備：グラフレベル観測者 hub に on_graph_start イベントをブロードキャストします。
-    start_time は呼び出し時刻の time.time() を取得し、is_dag は self.is_dag() でその都度取得します。
+    起動前準備：グラフ分析、必要な警告、実行期リソースの起動。
+
+    本メソッドはスレッドやファイルハンドルなどの実行期リソースを作成するため、呼び出し側は finally 内で
+    _finish_start() を実行して後片付けを完了することを保証すべきです。
     """
 
 
 def _finish_start(self, start_perf: float) -> list[Exception]:
     """
-    起動後の終了処理：全ノードを走査して drain_task_queue() を呼び出し未消費タスクを収集し、
-    on_graph_end イベントをブロードキャストし、スレッド参照をクリーンアップして、収集した例外リストを返します。
+    起動後の収尾：全ノードを走査して drain_task_queue() を呼び出し未消費タスクを収集し、
+    GraphEndEvent を送出し、スレッド参照をクリーンアップして、収集した例外リストを返します。
     """
 ```
 
-`_prepare_start()` がブロードキャストする `GraphStartEvent` のフィールド：`graph`、`graph_mode`、`start_time`（`time.time()`）、`is_dag`（`self.is_dag()`）、`nodes`、`edges`、`source_nodes`、`node_meta`。イベントには `class_name` は**含まれません**。ノードクラス名は `node_meta` の各項目にのみ現れます。`start_time` は実際に実行を開始する時点で `time.time()` を取得し、`TaskGraph` はもはや `self.start_time` インスタンスフィールドを保持しません。
+`_prepare_start()` が `observers.on_event()` を通じて送出する `GraphStartEvent` のフィールド：`graph`、`graph_mode`、`start_time`（`time.time()`）、`is_dag`（`self.is_dag()`）、`nodes`、`edges`、`source_nodes`、`node_meta`。イベントには `class_name` は**含まれません**。ノードクラス名は `node_meta` の各項目にのみ現れます。`start_time` は実際に実行を開始する時点で `time.time()` を取得し、`TaskGraph` はもはや `self.start_time` インスタンスフィールドを保持しません。
 
 `_finish_start()` の `elapsed` は `time.perf_counter() - start_perf` で計算され、終了後に `self.threads` をクリアします。
 
-`lifecycle` / `log` 関連 spout、メトロノームの起動と停止は外側の `run_graph_resources` によって一元的に管理され、本メソッドはグラフオブジェクト自身の終了ロジックのみを担当します。
+`lifecycle` / `log` 観測者とティッククロックの起動停止は外側の `_run_resources()` コンテキストが一元的に管理し、本メソッドはグラフオブジェクト自身の収尾ロジックのみを担当します。
 
 ### _execute_nodes_serial / _execute_nodes_thread / _execute_nodes_async
 
@@ -402,6 +496,7 @@ async def _execute_node_async(self, node: AnyTaskNode) -> None:
 | `get_layers()` | `dict[int, list[str]]` | `{階層: ノード名リスト}`（返却前にオンデマンドでグラフ分析をトリガー） |
 | `get_order_graph()` | `OrderGraph` | 内部の順序付き有向グラフインスタンス |
 | `get_observers()` | `ObserverHub` | グラフレベル観測者 hub |
+| `get_tickers()` | `TickHub` | グラフレベルティック hub（実行期はノード hub を含む） |
 
 ```python
 from celestialflow import TaskExecutor, TaskGraph
@@ -439,7 +534,7 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
     """
 ```
 
-> `inject_tasks` / `inject_terminations` は「まず尽力注入、その後一括エラー」戦略を採用しているため、単一の未知ノードがあってもその他のノードのタスク/終了シグナルが破棄されることはありません。これら 2 つのインターフェースは実行期のリモート注入（`run_graph_resources` 内の `PushInlet`）の受け口です。
+> `inject_tasks` / `inject_terminations` は「まず尽力注入、その後一括エラー」戦略を採用しているため、単一の未知ノードがあってもその他のノードのタスク/終了シグナルが破棄されることはありません。これら 2 つのインターフェースは実行期のリモート注入（レポート用エントリ内の `InjectionTicker`）の受け口です。
 
 ### get_node_meta の説明
 
@@ -457,7 +552,7 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
 
 ### グラフレベルイベント（観測者）
 
-`TaskGraph` は `_prepare_start()` / `_finish_start()` 段階で観測者 hub へ `GraphStartEvent` と `GraphEndEvent` をブロードキャストします。グラフ分析情報（グラフ名、モード、起動時間、`is_dag`、ノード/辺/ソースノードリスト、ノードメタ情報など）は起動イベントで一度だけ報告されます。実行時モニタリングは単一ノードへのポーリングではなく、`add_observer()` でグラフレベル観測者を登録して行うことを推奨します。
+`TaskGraph` は `_prepare_start()` / `_finish_start()` 段階で `observers.on_event(...)` を通じて観測者 hub へ `GraphStartEvent` と `GraphEndEvent` を送出します。グラフ分析情報（グラフ名、モード、起動時間、`is_dag`、ノード/辺/ソースノードリスト、ノードメタ情報など）は起動イベントで一度だけ報告されます。実行時モニタリングは単一ノードへのポーリングではなく、`add_observer()` でグラフレベル観測者を登録して行うことを推奨します。
 
 | イベント | フィールド |
 |------|------|
@@ -470,7 +565,7 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
 flowchart TD
     INIT[__init__] --> INIT_STATE[_init_state]
     INIT_STATE --> BUILD[set_nodes + connect]
-    BUILD --> PREPARE[_prepare_start<br/>GraphStartEvent をブロードキャスト]
+    BUILD --> PREPARE[_prepare_start<br/>GraphStartEvent を送出]
     PREPARE --> START[start / start_async]
     START -->|serial| SER[_execute_nodes_serial]
     START -->|thread| THR[_execute_nodes_thread]
@@ -481,9 +576,10 @@ flowchart TD
     FINISH -->|drain_task_queue| DRAIN[未消費タスクの収集]
     DRAIN --> END[グラフ実行完了]
 
-    RUN[run / run_async] -->|_build_analysis + _inject_observers| RES[run_graph_resources]
+    RUN[run / run_async] -->|_build_analysis<br/>_inject_observers<br/>_inject_tickers| RES[_run_resources<br/>→ run_local_resources / run_reporting_resources]
     RES -->|inject_tasks| PUT[node.put_task]
     RES -->|inject_terminations| SIGNAL[ソースノードの終了シグナル]
+    RES -->|TickClock 駆動| TICK[グラフレベル TickHub<br/>ノード hub を含む]
 ```
 
 ## グラフ実行モード詳解

@@ -1,10 +1,12 @@
 # bench/bench_graph_mode.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 ## 目的
 
-異なる `graph_mode`（`serial` / `thread` / `async`）と `execution_mode`（`serial` / `thread` / `async`）の組み合わせにおいて、複雑な DAG のタスクグラフ実行性能を比較する。フレームワーク内蔵の `benchmark_graph` ツールを使用し、3×3 マトリックス形式で比較する。
+異なる `graph_mode`（`serial` / `thread` / `async`）と `execution_mode`（`serial` / `thread` / `async`）の組み合わせにおいて、4 組の DAG シナリオ（`bench_graph_0` ~ `bench_graph_3`）のタスクグラフ実行性能を比較する。フレームワーク内蔵の `benchmark_graph` ツールを使用し、3×3 マトリックス形式で比較する。
+
+うち `bench_graph_3` はさらに `TaskSplitter` / `TaskRouter` / `TaskExecutor` を混合し、「分割 → ルーティング → ブランチ実行」のトポロジーをカバーする。
 
 ## テスト内容
 
@@ -26,11 +28,23 @@
 - **タスク**：純粋計算（+1、×2）。フレームワークのスケジューリングスループット上限をテスト
 - **入力**：`range(10_000)` を `NodeA` に直接注入（Splitter による展開を経ない）
 
+### `bench_graph_3`
+- **構造**：4 ノード DAG。`NodeA`（`TaskSplitter`）→ `NodeB`（`TaskRouter`）→ `NodeEven` / `NodeOdd`（いずれも `TaskExecutor`）
+- **タスク**：
+  - `split_pair(x)` は単一の整数を `[x, x + 1]` に分割する
+  - `route_by_parity(x)` は偶奇に応じて `{"NodeEven": x}` または `{"NodeOdd": x}` を返す
+  - `NodeEven` は `add_one` を、`NodeOdd` は `multiply_two` を実行する
+- **入力**：`range(5_000)` を `NodeA` に注入。Splitter による展開後、下流には合計約 10,000 タスクが流れ、各タスクは 1 つのブランチにのみ命中する
+- **実行モード**：同期グラフの 4 ノードはいずれもデフォルトの `execution_mode="serial"` を使用。非同期グラフの 4 ノードはいずれも明示的に `execution_mode="async"`（関数も async 版）を設定し、さらに `TaskGraph("bench_graph_3_async", graph_mode="async")` とする
+- **オブザーバー/レポート**：無効
+- このシナリオは唯一 `TaskSplitter` / `TaskRouter` を使用するシナリオであり、主に「分割オーバーヘッド + ルーティング分配 + ブランチ実行」のフレームワークコストを測定する
+
 ## 主要設定
 
 - `benchmark_graph` は内部で `graph_mode`（`serial` / `thread` / `async`）と `execution_mode`（`serial` / `thread` / `async`）の組み合わせを走査し、合計 **9 種類の組み合わせ**
-- 同期ノードテンプレートは `graph` 経由で、非同期ノードテンプレートは `async_graph` 経由で渡す。`benchmark_graph` が列ごとに適切なテンプレートを選択する
-- `serial/thread + async` の組み合わせの場合、ベンチマーク関数はバックグラウンドスレッドで同期グラフのエントリポイントを呼び出し、自身のイベントループとの競合を回避する
+- 同期ノードテンプレートは `sync_graph` 経由で、非同期ノードテンプレートは `async_graph` 経由で渡す。`benchmark_graph` は `execution_mode` の列に応じてテンプレートを選択する（`async` 列は `async_graph`、それ以外の列は `sync_graph`）
+- `serial/thread + async` の組み合わせの場合、ベンチマーク関数は `asyncio.to_thread` を介してバックグラウンドスレッドで同期グラフのエントリポイントを呼び出し、自身のイベントループとの競合を回避する
+- `bench_graph_3` の同期グラフと非同期グラフは同一のトポロジーを共有するが、テンプレートノードは異なる：同期グラフのテンプレートは 4 ノードとも `serial` 実行モードの sync 関数を使用し、非同期グラフのテンプレートは 4 ノードとも `async` 実行モードの async 関数を使用する（`benchmark_graph` は依然として `execution_mode` の列に応じてクローングラフに `set_node_execution_mode()` を呼び出す）。したがって、これが比較するのは「sync テンプレート」と「async テンプレート」の 3×3 組み合わせ下での挙動であり、同一グラフ内で 2 種類の実行モードを混用したものではない
 
 ## 発生し得る問題
 
@@ -56,6 +70,7 @@ async def main_async() -> None:
     # await bench_graph_0()
     # await bench_graph_1()
     await bench_graph_2()
+    # await bench_graph_3()
 
 if __name__ == "__main__":
     asyncio.run(main_async())
@@ -65,8 +80,10 @@ if __name__ == "__main__":
 
 ```python
 # bench_graph_2 のデフォルト入力は range(10_000)。高速検証のために減らすことも可能
-# 関数内部で入力範囲を変更する
-inputs = range(1_000)  # 1,000 タスクに変更して高速検証
+# 対応する bench_graph_* 関数内部で input_tasks を変更する
+input_tasks = {
+    "NodeA": range(1_000),  # 1,000 タスクに変更して高速検証
+}
 ```
 
 ### ワーカー数の変更
@@ -74,8 +91,9 @@ inputs = range(1_000)  # 1,000 タスクに変更して高速検証
 各シナリオのデフォルトワーカー数はコード内で直接調整可能：
 
 ```python
-# bench_graph_0 内部
-max_workers = 4   # 並行ワーカーを削減
+# bench_graph_0 内部で、各 TaskExecutor のコンストラクタ引数を直接変更する
+node1 = TaskExecutor("NodeA", fibonacci, max_workers=4, max_retries=1)
+# max_workers を小さくする（例：2）と並行ワーカーを減らせる
 ```
 
 修正後に実行：
@@ -222,7 +240,7 @@ python bench/bench_graph_mode.py
 - `serial + serial` が依然として最適解であり、純粋計算型の小タスクシナリオでは直接関数呼び出しのコストが最も低い
 - `execution_mode=thread` はスレッドプール送信と同期のオーバーヘッドを伴うため、全体として `serial` より遅い
 - `execution_mode=async` が最も遅い。理由は依然として、コルーチン作成とスケジューリングのコストを I/O 待機で償却できないため
-- このシナリオには `TaskSplitter` が含まれており、それは常に `execution_mode="serial"` に固定されている。したがってこの組のデータは「Splitter を直列入口とする混合モード」の benchmark であり、すべてのノードが厳密に同じ execution mode に切り替わるわけではない
+- このシナリオには `TaskSplitter` が含まれており、当時 `TaskSplitter` は直列実行のみを許可していた。したがってこの組のデータは「Splitter を直列入口とする混合モード」の benchmark であり、すべてのノードが厳密に同じ execution mode に切り替わるわけではない（この制限は後に解除され、`bench_graph_3` は async Splitter を使用している）
 
 #### 本ラウンドの総括
 
@@ -271,7 +289,7 @@ python bench/bench_graph_mode.py
 
 - 本ラウンドでは `thread + serial`（2.96s）が最速組み合わせであり、`serial + serial`（4.59s）が逆に遅い。歴史的複数ラウンドで `serial+serial` が常に優位（1.10s / 2.65s）だった傾向と一致しない。システム負荷または CPU 周波数の揺らぎによるものと推測され、再テストでの確認が必要
 - `execution_mode=async` は依然として最も遅い（5.69–6.82s）。純粋計算シナリオにおけるコルーチンスケジューリングオーバーヘッドの結論は安定
-- このシナリオには `TaskSplitter` が含まれており、常に `execution_mode="serial"` に固定されている。そのため `thread`/`async` 列は下流の A/B/C にのみ作用する
+- このシナリオには `TaskSplitter` が含まれており、当時は直列実行のみを許可していた。そのため `thread`/`async` 列は下流の A/B/C にのみ作用する（現在の `TaskSplitter` は `thread` / `async` をサポートしており、`bench_graph_3` を参照）
 
 #### 本ラウンドの総括
 
@@ -284,7 +302,7 @@ python bench/bench_graph_mode.py
 ### 2026/09/19 — node リファクタリング + bench_graph_2 の Splitter 除去後の再実行（Windows）
 
 > 環境：Windows、Python 3.14.3、Reporter **未有効化**
-> ソース変更（本ラウンド実行時の状態。一部の API はその後さらに調整されている）：`stage` → `node` に改名；busy time は推定ではなく実測（`metrics.begin_task/end_task`）に変更；`node.snapshot` → `node.get_snapshot`（スナップショット機能は後に `reporter` の `PushSnapshotHandler` へ移行し、ノード/グラフはこのメソッドを提供しなくなった）；reporter は structure+analysis を `graph_meta` に統合
+> ソース変更（本ラウンド実行時の状態。一部の API はその後さらに調整されている）：`stage` → `node` に改名；busy time は推定ではなく実測（`metrics.begin_task/end_task`）に変更；`node.snapshot` → `node.get_snapshot`（スナップショット機能は後に `reporter` へ移行し、現在は `SnapshotTicker` が周期的に投影し、`PushObserver` が `GraphEndEvent` で終態を補完送信する）；reporter は structure+analysis を `graph_meta` に統合
 > スクリプト変更：`bench_graph_2` は `TaskSplitter` を削除し、3 ノード DAG で `range(10_000)` を直接 `NodeA` に注入するよう変更
 
 #### `bench_graph_0` — 4 ノード DAG、CPU+I/O 混合、7 タスク
@@ -322,7 +340,7 @@ python bench/bench_graph_mode.py
 
 - `TaskSplitter` を除去したことで全体的に高速化：`serial` 列は前回ラウンドの 4.59/2.96/3.05s から 2.79/2.61/2.58s に低下
 - 規則性が明瞭に回帰：`serial` 実行（~2.6–2.8s）< `thread`（~3.1–3.3s）< `async`（~4.7–5.8s）
-- Splitter の除去により同時に 2 つのことが解消された：10,000 回の展開・エンキューのオーバーヘッド、および `TaskSplitter only accepts execution_mode='serial'` の重複警告
+- Splitter の除去により同時に 2 つのことが解消された：10,000 回の展開・エンキューのオーバーヘッド、および `TaskSplitter only accepts execution_mode='serial'` の重複警告（この制限は現在解除済み）
 - 前回ラウンドの「`thread+serial` が `serial+serial` を逆転」という異常は消失し、環境ノイズであった可能性が高いことを裏付ける
 - `graph_mode` の影響は依然として非常に小さく、ボトルネックはノード内部のタスクスケジューリングにある
 
@@ -334,7 +352,17 @@ python bench/bench_graph_mode.py
 
 > 本ラウンドの環境（Windows）と 2026/08/17（macOS）のデータは列ごとに直接比較できない。2026/08/31（Windows）との差異は主にソースのリファクタリングとスクリプトの Splitter 除去によるものである。
 
+### `bench_graph_3` — 実測データなし
+
+> このシナリオは 2026/11/18 の `bench/bench_graph_mode.py` 更新で導入されたもので、リポジトリ内に対応する実測記録はまだない。その予想指標を `bench_graph_2`（3 ノード、10,000 件の入力、Splitter なし）のデータと混用してはならない。
+
+このシナリオを解釈する際は以下の点に注目する：
+
+- `TaskSplitter` が 1 件の入力を 2 件の子タスクに展開し、`TaskRouter` がさらに各子タスクを一意のブランチにルーティングするため、`NodeEven` / `NodeOdd` はそれぞれ下流タスクの約半分を担う。
+- `serial` 実行列は「分割 → ルーティング → ブランチ実行」をすべて直列で行うコストを反映する。`thread` / `async` 列はブランチノードおよび分割/ルーティングノードがノードレベル並行下で得られる利得を反映する。
+- `bench_graph_2` と比べ、このシナリオは純粋計算量がより少なく、ノードがより多く、ノード間メッセージも多い。そのためマトリックスの絶対所要時間は計算よりもスケジューリングとメッセージ伝達によって決まる。
+
 ## 依存関係
 
-- `celestialflow`（`TaskGraph`、`TaskExecutor`、`benchmark_graph`）
+- `celestialflow`（`TaskGraph`、`TaskExecutor`、`TaskSplitter`、`TaskRouter`、`benchmark_graph`）
 - 外部サービス：必須依存なし。レポートサービスは `ReportConfig` を明示的に渡した場合にのみ必要

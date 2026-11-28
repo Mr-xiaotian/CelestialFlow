@@ -1,6 +1,6 @@
 # src/celestialflow/__init__.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Introduction
 
@@ -94,14 +94,14 @@ Provides SQLite-based record querying functionality.
 
 ### ticker — Timed Driving
 
-Provides Ticker-based scheduled task event driving.
+Provides a three-layer beat capability of "clock → dispatch hub → ticker leaves". The package root exports the clock, the event, the hub, and the leaf base class; the default base period `DEFAULT_TICK_INTERVAL` is only exported inside `celestialflow.ticker`.
 
 | Exported Symbol | Description |
 |-----------------|-------------|
-| `Ticker` | Event generator that fires periodically |
-| `TickEvent` | Event object produced by a single tick |
-| `TickHandler` | Callback interface type for handling `TickEvent` |
-| `TickHub` | Hub that broadcasts tick events to a group of `TickHandler` |
+| `TickClock` | Time source; a background thread produces `TickEvent`s at the base period and drives the root ticker |
+| `TickEvent` | Immutable timing snapshot of a single beat (`seq` / `fired_at` / `wall_time`) |
+| `Ticker` | Ticker leaf base class, declaring `tick_period` and providing callbacks such as `on_tick()` |
+| `TickHub` | Beat dispatch center; itself a `Ticker`, able to filter by `tick_period` and nest |
 
 ---
 
@@ -123,8 +123,8 @@ The package root's `__all__` only contains the 25 symbols listed in the tables a
 
 | Subpackage | Common Symbols | Import Method | Description |
 |------|----------|----------|------|
-| `assembly` | `run_graph_resources` / `run_node_resources` | `from celestialflow.assembly import ...` | Runtime resource assembly context, usually called internally by `TaskGraph.run()` / `TaskExecutor.run()` |
-| `reporter` | `PushInlet` / `PushSpout` / `NullPushSpout` / `PushSnapshotHandler` / `InjectionHandler` / `InjectionTarget` | `from celestialflow.reporter import ...` | Remote reporting, status snapshots, and task injection |
+| `assembly` | `run_reporting_resources` / `run_local_resources` | `from celestialflow.assembly import ...` | Runtime resource assembly context, usually called internally by `TaskGraph.run()` / `TaskExecutor.run()` |
+| `reporter` | `PushObserver` / `PushInlet` / `PushSpout` / `NullPushSpout` / `SnapshotTicker` / `InjectionTicker` / `InjectionTarget` | `from celestialflow.reporter import ...` | Remote reporting, status snapshots, and task injection |
 | `persist` | `LifecycleObserver` / `LogObserver` / `LifecycleSpout` / `LogSpout`, etc. | `from celestialflow.persist import ...` | Task lifecycle and runtime log persistence |
 | `observer` | `MetricsObserver`, `Event`, and all event types | `from celestialflow.observer import ...` | Metrics observer and event DTOs |
 
@@ -153,8 +153,8 @@ __all__ = [
     "TaskSplitter",
     "TaskWheel",
     "TerminationSignal",
+    "TickClock",
     "TickEvent",
-    "TickHandler",
     "TickHub",
     "Ticker",
     "benchmark_executor",
@@ -304,7 +304,7 @@ graph TD
     end
 
     subgraph ticker
-        K["Ticker<br/>TickEvent<br/>TickHandler<br/>TickHub"]
+        K["TickClock<br/>TickEvent<br/>TickHub<br/>Ticker"]
     end
 
     subgraph runtime
@@ -327,5 +327,5 @@ graph TD
 
 - **The package root only exports public API**: `__all__` does not include symbols such as `MetricsObserver`, `DEFAULT_REPORT_URL`, and `TaskEnvelope`; import them from the corresponding subpackage instead (e.g., `from celestialflow.observer import MetricsObserver`).
 - **One-shot objects**: `run()` / `run_async()` of `TaskGraph` / `TaskExecutor` are one-shot calls; to execute repeatedly you must rebuild the instance. This is also exactly why `celestialflow.benchmark` needs cloning utilities.
-- **Run entry arguments**: `TaskGraph.run()` / `run_async()` have the signature `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, report=None)`; `TaskExecutor.run()` / `run_async()` only have `if_put_signal` and `log_level`, and do not support `report`.
+- **Run entry arguments**: `TaskGraph.run()` / `run_async()` have the signature `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL, report=None)`; `TaskExecutor.run()` / `run_async()` have the signature `(task_source, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL)` and do not support `report`.
 - **No built-in status snapshot method**: `TaskGraph` does not provide `get_status_snapshot()`; for runtime statistics, register `MetricsObserver` via `add_observer()`, and obtain structural information via `get_nodes()` / `get_edges()` / `get_node_meta()`.

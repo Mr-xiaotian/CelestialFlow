@@ -1,102 +1,130 @@
 # demo/demo_utils.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
-## 目標
+## 役割
 
-`demo/` ディレクトリ以下のデモスクリプトに共有のテスト関数とヘルパークラスを提供する。デモコード専用のツールライブラリである。
+`demo/` ディレクトリ以下のデモスクリプトに共有のタスク関数と補助ツールを提供する。本ファイルはパッケージの一部ではなく、クラスも含まない。各デモは `from demo_utils import ...` でこれらの関数を直接再利用する。
 
-## 関数とデモファイルの関係
-
-以下の Mermaid 図は `demo_utils.py` の各関数/クラスがどのデモファイルで使用されるかを示す：
+## 関数とデモファイルの対応関係
 
 ```mermaid
 flowchart TD
-    subgraph Utils["demo_utils.py ツール関数"]
+    subgraph Utils["demo_utils.py 関数"]
         direction TB
         Fib["fibonacci / fibonacci_async"]
-        Sleep1["sleep_1 / sleep_1_async"]
-        Compute["square / add_5 / add_10 / add_15 / add_one_sleep"]
-        Url["generate_urls_sleep / log_urls_sleep / download_sleep / parse_sleep / download_to_file"]
-        ETL["extract_record / transform_normalize / transform_enrich / load_record"]
+        Sleep["sleep_1 / add_one_sleep"]
+        Compute["square / add_offset / add_5 / add_10 / add_15"]
+        Url["generate_urls / log_urls / download / parse<br/>および *_sleep 変種"]
+        Download["download_to_file"]
+        ETL["extract_record / transform_normalize<br/>transform_enrich / load_record"]
         Async["async_double / async_to_str"]
         Router["router_even"]
         Misc["no_op / sum_int"]
     end
 
-    ETL --> Graph["demo_graph.py<br/>(demo_etl_fan_out_fan_in)"]
-    Async --> Graph
-    Async --> GraphAsync["demo_graph.py<br/>(demo_async_pipeline)"]
     Fib --> Executor["demo_executor.py"]
     Fib --> Observer["demo_observer.py"]
-    Fib --> Redis0["demo_redis.py<br/>(demo_redis_ack_0)"]
-    Sleep1 --> RedisDemo["demo_redis.py<br/>(demo_redis_ack_0/1/2, demo_redis_source_0)"]
-    Sleep1 --> StagesRouter0["demo_nodes.py<br/>(demo_router_0)"]
-    Url --> StagesSplitter0["demo_nodes.py<br/>(demo_splitter_0)"]
-    Url --> Redis2["demo_redis.py<br/>(demo_redis_ack_2)"]
-    Router --> StagesRouter0
-    Misc --> Redis1["demo_redis.py<br/>(demo_redis_ack_1)"]
-    Misc --> StagesSplitter1["demo_nodes.py<br/>(demo_splitter_1)"]
+    Fib --> Redis["demo_redis.py"]
+    Sleep --> Structure["demo_structure.py"]
+    Sleep --> Nodes["demo_nodes.py"]
+    Sleep --> Web["demo_web.py"]
+    Sleep --> Redis
+    Compute --> Structure
+    Url --> Nodes
+    Download --> Redis
+    ETL --> Graph["demo_graph.py"]
+    Async --> Graph
+    Router --> Nodes
+    Misc --> Nodes
     Misc --> SkipDedup["demo_skip_dedup.py"]
-    Compute --> Structure["demo_structure.py"]
-    Compute --> Web["demo_web.py<br/>(demo_forest)"]
+    Misc --> Redis
 ```
 
-> 図は主要な関数とデモスクリプトの対応関係のみを示し、補助関数や非コア依存は省略している。
+> 図中では主要な依存関係のみを示す。`add_offset` は `add_5` / `add_10` / `add_15` から間接的にのみ使用され、純粋ロジック版の `generate_urls` / `log_urls` / `download` / `parse` は対応する `*_sleep` 変種から呼び出される。
 
-## 内容分類
+## 汎用計算関数
 
-### 汎用計算関数
-- `fibonacci` / `fibonacci_async`：反復フィボナッチ O(n)（`bench/bench_execution_mode.py` とアルゴリズム一致）、async 版は 8 ラウンドごとに `await asyncio.sleep(0)` でイベントループを譲渡
-- `no_op` / `sum_int` / `add_one` / `sqrt`：基本演算
-- `square` / `add_offset` / `add_5` / `add_10` / `add_15` / `add_20` / `add_25` など：1 秒の sleep を含む模擬時間消費タスク
-- `neuron_activation`：Sigmoid 活性化関数（ML 推論のシミュレーション）
+| 関数 | 動作 |
+|------|------|
+| `fibonacci(n)` | 同期反復版フィボナッチ。時間計算量 O(n)。`n <= 0` で `ValueError` を送出し、`n == 1 or n == 2` で `1` を返す |
+| `fibonacci_async(n)` | 非同期反復版。アルゴリズムは上記と同じ。8 ラウンドごとに `await asyncio.sleep(0)` でイベントループを譲渡する |
+| `no_op(n)` | 入力をそのまま返す。`TaskSplitter` やタスクを透過させる必要があるノードでよく使用される |
+| `sum_int(num)` | 反復可能な整数の総和を求める |
+| `square(x)` | `sleep(1)` の後に `x * x` を返す。時間のかかるタスクのシミュレーションに使用 |
+| `add_offset(x, offset=10)` | まず `x > 30` を検査して `ValueError` を送出し、次に `sleep(1)` して `x + offset` を返す |
+| `add_5` / `add_10` / `add_15` | それぞれ `offset=5` / `10` / `15` で `add_offset` を呼び出す |
 
-### Sleep バリアント
-- `sleep_1` / `sleep_1_async`：純粋な 1 秒遅延
+## sleep 変種
 
-### sleep 付き演算
-- `operate_sleep` / `operate_sleep_A~E`：二項演算 `(a + b, a * b)`、1 秒遅延；現在 `demo/` 配下のスクリプトからは直接参照されていない
-- `add_one_sleep`：複数条件の例外境界を含む（`n>30`、`n==0`、`n is None`）。`demo_structure.py`、`demo_web.py` で使用される
+- `sleep_1(n)`：`sleep(1)` の後に入力 `n` をそのまま返す。循環グラフを継続的に流動させるために使用する。
+- `add_one_sleep(n)`：`sleep(1)` の後に `n + 1` を返す。`n > 30` と `n == 0` で `ValueError` を送出する。ソースコード末尾には `n is None` の分岐も書かれているが、`None` は先に `n > 30` の比較箇所で `TypeError` を送出するため、この分岐は実際には到達不能である。
 
-### URL 処理関数（demo_nodes 用）
-- `generate_urls_sleep` / `log_urls_sleep` / `download_sleep` / `parse_sleep`：まず 4〜6 秒のランダム sleep を行い、その後に対応する純粋ロジック版（`generate_urls` / `log_urls` / `download` / `parse`）を呼び出す。純粋ロジック版は内部で固定ルールに従って `ValueError` を発生させる（`url_3*`、偶数の解析結果など）
-- `download_to_file`：実際の HTTP ダウンロードでローカルファイルに保存
+## URL 処理関数（demo_nodes 用）
 
-### ETL シミュレーション関数（demo_graph 用）
-- `extract_record`：ID に基づいてレコード辞書を生成（0.5s sleep 含む）
-- `transform_normalize`：レコード値を正規化（0.3s sleep 含む）
-- `transform_enrich`：レコードに偶奇分類を追加（0.3s sleep 含む）
-- `load_record`：レコード保存をシミュレートし結果文字列を返す（0.2s sleep 含む）
+純粋ロジック版：
 
-### 非同期補助関数（demo_graph 用）
-- `async_double`：入力を非同期で倍にする（0.3s sleep 含む）
-- `async_to_str`：入力を非同期でフォーマット済み文字列に変換（0.2s sleep 含む）
+- `generate_urls(x)`：`url_{x}_{i}` という形式のタプルを 1〜4 個返す。
+- `log_urls(data)`：`data == ("url_1_0", "url_1_1")` のとき `ValueError` を送出し、それ以外では `Logged({data})` を返す。
+- `download(url)`：URL に `url_3` が含まれるとき `ValueError` を送出し、それ以外では `Downloaded({url})` を返す。
+- `parse(url)`：URL 中のすべての数字を抽出して整数に連結する。結果が偶数または 3 の倍数のとき `ValueError` を送出する（0 は偶数に属するため、これもエラーとなる）。
 
-### ルーティング補助関数
-- `router_even`：`TaskRouter` デモ用のルーティング関数。偶奇性に基づいて `StageA` または `StageB` を返す
+`*_sleep` 変種はまず `sleep(random.randint(4, 6))` を実行し、次に対応する純粋ロジック版を呼び出す：
 
-## tests/ との関係
+- `generate_urls_sleep`
+- `log_urls_sleep`
+- `download_sleep`
+- `parse_sleep`
 
-本ファイルの docstring はその関数を「テストファイル向け」と宣言しており（Shared helper functions and classes used across test files）、`fibonacci`/`fibonacci_async` は反復 O(n) 版である（`bench/bench_execution_mode.py` と一致）。ただし現在 `tests/` 配下には `demo_utils` に対応するコピーも（`tests/utils/` ディレクトリも）存在せず、`demo_utils` を参照するテストファイルもない。demo_utils は実際には `demo/` 配下のデモスクリプトにのみ提供されている。今後テストでこれらの関数を再利用する場合は、共通ツールを `src/celestialflow/` 配下の独立モジュールに抽出することを推奨する。
+`download_to_file(task: tuple[str, str])` は `(url, file_path)` を受け取る：
 
-## 発生しうる問題
+1. `requests.get(url, timeout=10)` でダウンロードし、`raise_for_status()` を実行する；
+2. 対象ファイルの親ディレクトリを自動的に作成する；
+3. バイナリモードでファイルに書き込む；
+4. `"Downloaded {url} → {file_path}"` を返す。
 
-1. **tests/ との同期コピーなし**：現在 `tests/` に同名の `test_utils.py` は存在しない。将来テスト側でこれらの関数をコピーした場合、一方を修正する際に他方を漏らし、デモと単体テストの挙動が分岐しやすくなる。
-2. **Windows パスのハードコード**：`download_to_file` のターゲットパスは通常ローカル環境に合わせて調整する必要がある。関連サンプルは `demo_redis.py` にある。
-3. **`requests` ネットワーク依存**：`download_to_file` は外部ネットワークアクセスが必要で、隔離されたネットワーク環境では使用できない。
+あらゆる例外は `RuntimeError("Download failed: ...")` としてラップされる。
+
+## ETL シミュレーション関数（demo_graph 用）
+
+| 関数 | 動作 |
+|------|------|
+| `extract_record(raw_id)` | `sleep(0.5)` の後に `{"id": raw_id, "value": raw_id * 10, "label": "item_{raw_id}"}` を生成する |
+| `transform_normalize(record)` | `sleep(0.3)` の後に `normalized = value / 100.0` を追加する |
+| `transform_enrich(record)` | `sleep(0.3)` の後に `category = "even" / "odd"` を追加する |
+| `load_record(record)` | `sleep(0.2)` の後に `"Saved record #{id} (category=...)"` を返す |
+
+## 非同期補助関数（demo_graph 用）
+
+- `async_double(n)`：`await asyncio.sleep(0.3)` の後に `n * 2` を返す。
+- `async_to_str(n)`：`await asyncio.sleep(0.2)` の後に `f"result={n}"` を返す。
+
+## ルーティング補助関数
+
+- `router_even(n)`：`TaskRouter` デモ用のルーティング関数。偶数は `{"StageA": n}` を、奇数は `{"StageB": n}` を返す。
 
 ## 実行方法
 
-このファイルは共有モジュールであり、直接実行しない。いずれのパッケージにも属さず、`demo/` ディレクトリでインポートして使用する：
+本ファイルは共有モジュールであり、直接実行しない。いずれのパッケージにも属さないため、`demo/` ディレクトリでインポートする必要がある：
 
-```python
-from demo_utils import fibonacci, sleep_1, router_even
-
-print(fibonacci(10))  # 55
-print(sleep_1("done"))  # 1 秒後に done を出力
-print(router_even(4))  # {'StageA': 4}
+```bash
+cd demo
+python -c "from demo_utils import fibonacci, router_even; print(fibonacci(10)); print(router_even(4))"
 ```
+
+出力：
+
+```text
+55
+{'StageA': 4}
+```
+
+## 注意事項
+
+1. **demo 専用**：`tests/` に対応するコピーはなく、本モジュールを参照するテストもない。単体テストでこれらのデモ関数に依存してはならない。
+2. **`requests` のネットワーク依存**：`download_to_file` は外部ネットワークへのアクセス能力を必要とし、隔離されたネットワーク環境では使用できない。
+3. **ダウンロードパスは呼び出し側が決定**：`download_to_file` のパスは引数に由来し、親ディレクトリが存在しない場合は自動的に作成される。`demo_redis.py` が渡すのは相対パス `temp/download/...` である。
+4. **ランダム sleep**：URL の `*_sleep` 変種は毎回 4〜6 秒ランダムに待機するため、`demo_nodes.py` の完全な実行には数十秒かかる可能性がある。
 
 ## 依存
 

@@ -1,61 +1,66 @@
 # src/celestialflow/reporter/core_push.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`core_push.py` defines CelestialFlow's **push channel**: it represents graph start, graph end, task failure, and status snapshots uniformly as `PushRecord`, and the background-thread `PushSpout` calls a different HTTP endpoint for each record type.
+`core_push.py` defines CelestialFlow's **push channel**: it represents graph start, graph end, task failure, and status snapshots as separate immutable records, and the background-thread `PushSpout` calls a different HTTP endpoint for each record kind; `PushObserver` acts as the facade that translates observation events into records and enqueues them.
 
-This file contains four core objects:
+## Core Objects
 
 | Object | Type | Responsibility |
 |------|------|------|
-| `PushKind` | Type alias | Record type: `"graph_start"` / `"graph_end"` / `"task_fail"` / `"snapshot"` |
-| `PushRecord` | `frozen` + `slots` data class | One record to be pushed; fields are grouped by event type |
-| `PushSpout` | `BaseSpout` subclass | Continuously consumes the queue in the background and pushes HTTP requests by `kind` |
+| `GraphStartRecord` | `frozen` + `slots` data class | Graph metadata push record |
+| `GraphEndRecord` | `frozen` + `slots` data class | Session shutdown record; carries no fields |
+| `TaskFailRecord` | `frozen` + `slots` data class | Task failure push record |
+| `SnapshotRecord` | `frozen` + `slots` data class | Graph-level status snapshot push record |
+| `PushRecord` | Type alias | Union type of the four record kinds |
+| `PushSpout` | `BaseSpout` subclass | Consumes the queue in the background and pushes HTTP requests by record kind |
 | `NullPushSpout` | `BaseSpout` subclass | Null implementation that discards records right after consuming them |
-| `PushInlet` | `BaseInlet` + `Observer` | Converts observation events and status snapshots into `PushRecord` and enqueues them via `send()` |
+| `PushInlet` | `BaseInlet` subclass | Sends records into the bound spout queue |
+| `PushObserver` | `Observer` subclass | Facade: event / snapshot → record, and manages spout start/stop |
 
-## PushRecord
+## Record Types
 
 ```python
-type PushKind = Literal["graph_start", "graph_end", "task_fail", "snapshot"]
+@dataclass(frozen=True, slots=True)
+class GraphStartRecord:
+    graph: str
+    graph_mode: str
+    start_time: float
+    is_dag: bool
+    nodes: list[str]
+    edges: dict[str, list[str]]
+    source_nodes: list[str]
+    node_meta: dict[str, dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
-class PushRecord:
-    kind: PushKind
-    # GraphStartEvent fields
-    graph: str = ""
-    graph_mode: str = ""
-    start_time: float = 0.0
-    is_dag: bool = False
-    nodes: list[str] = field(default_factory=list[str])
-    edges: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
-    source_nodes: list[str] = field(default_factory=list[str])
-    node_meta: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
-    # GraphEndEvent fields
-    end_time: float = 0.0
-    elapsed: float = 0.0
-    # TaskFailEvent fields
-    event_id: int = 0
-    node: str = ""
-    task_json: Any = None
-    error_type: str = ""
-    error_message: str = ""
-    ts: float = 0.0
-    # status snapshot field
-    snapshot: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+class GraphEndRecord: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TaskFailRecord:
+    event_id: int
+    node: str
+    task_json: Any
+    error_type: str
+    error_message: str
+    ts: float
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRecord:
+    snapshot: dict[str, dict[str, Any]]
+
+
+type PushRecord = GraphStartRecord | GraphEndRecord | TaskFailRecord | SnapshotRecord
 ```
 
-`kind` determines which fields are valid; the remaining fields keep their default values:
-
-| `kind` | Valid Fields | Corresponding Event / Source |
-|--------|---------|----------------|
-| `"graph_start"` | `graph`, `graph_mode`, `start_time`, `is_dag`, `nodes`, `edges`, `source_nodes`, `node_meta` | `GraphStartEvent` |
-| `"graph_end"` | `graph`, `end_time`, `elapsed` | `GraphEndEvent` |
-| `"task_fail"` | `event_id`, `node`, `task_json`, `error_type`, `error_message`, `ts` | `TaskFailEvent` |
-| `"snapshot"` | `snapshot` | `PushInlet.push_snapshot()` (called per tick by `PushSnapshotHandler`) |
-
-> The `graph` field is used by both `graph_start` and `graph_end`. Although a `graph_end` record carries `end_time` / `elapsed`, the current shutdown notification of `PushSpout` submits only `session_id`; these two fields do not appear in the request body of `/api/shutdown_session`.
+| Record | Source | Description |
+|------|------|------|
+| `GraphStartRecord` | `GraphStartEvent` | Graph name, graph mode, start time, whether DAG, nodes, edges, source nodes, node metadata |
+| `GraphEndRecord` | `GraphEndEvent` | Only represents "session shutdown"; the session identifier is attached uniformly by `PushSpout`, so the record itself has no fields |
+| `TaskFailRecord` | `TaskFailEvent` | `task_json` is converted by `to_persisted_payload(event.task)`; `error_type` is the exception class name, `error_message` is `str(exception)`, `ts` is the current wall-clock time |
+| `SnapshotRecord` | Periodic snapshot or final-state snapshot | Mapping from node names to status dictionaries |
 
 ## PushSpout
 
@@ -77,31 +82,31 @@ class PushSpout(BaseSpout):
 
 Lifecycle:
 
-- `_before_start()`: creates the reused `requests.Session`.
-- `_after_stop()`: closes and clears that session.
-- If the spout is not started (`_session is None`), `_handle_record()` returns immediately and the record is silently discarded.
+- `_before_start()`: creates the reused `requests.Session`;
+- `_after_stop()`: closes and clears that session;
+- If the spout is not started (`_session is None`), `_push()` returns immediately and the record is silently discarded.
 
 ### Push Dispatch Table
 
 ```mermaid
 flowchart LR
-    Q["PushRecord queue"] --> K{"record.kind"}
-    K -->|graph_start| A1["POST /api/push_graph_meta"]
-    K -->|graph_end| A2["POST /api/shutdown_session"]
-    K -->|task_fail| A3["POST /api/push_error"]
-    K -->|snapshot| A4["POST /api/push_snapshot"]
+    Q["PushRecord queue"] --> M{"isinstance match"}
+    M -->|GraphStartRecord| A1["POST /api/push_graph_meta"]
+    M -->|GraphEndRecord| A2["POST /api/shutdown_session"]
+    M -->|TaskFailRecord| A3["POST /api/push_error"]
+    M -->|SnapshotRecord| A4["POST /api/push_snapshot"]
     A1 -->|non-2xx| E["ReporterError"]
     A2 -->|non-2xx| E
     A3 -->|non-2xx| E
     A4 -->|non-2xx| E
 ```
 
-| `kind` | Endpoint | Request Body Fields | Failure Exception |
-|--------|------|-----------|---------|
-| `graph_start` | `/api/push_graph_meta` | `session_id`, `graph`, `graph_mode`, `start_time`, `is_dag`, `nodes`, `edges`, `source_nodes`, `node_meta` | `ReporterError("Failed to push graph meta: <status>")` |
-| `graph_end` | `/api/shutdown_session` | `session_id` | `ReporterError("Failed to notify shutdown: <status>")` |
-| `task_fail` | `/api/push_error` | `session_id`, `event_id`, `node`, `task_json`, `error_type`, `error_message`, `ts` | `ReporterError("Failed to push error: <status>")` |
-| `snapshot` | `/api/push_snapshot` | `session_id`, `snapshot`, `timestamp` (the `time.time()` at send time) | `ReporterError("Failed to push snapshot: <status>")` |
+| Record | Endpoint | Request Body Fields | Failure Exception |
+|------|------|-----------|---------|
+| `GraphStartRecord` | `/api/push_graph_meta` | `session_id`, `graph`, `graph_mode`, `start_time`, `is_dag`, `nodes`, `edges`, `source_nodes`, `node_meta` | `ReporterError("Failed to push graph meta: <status>")` |
+| `GraphEndRecord` | `/api/shutdown_session` | `session_id` | `ReporterError("Failed to notify shutdown: <status>")` |
+| `TaskFailRecord` | `/api/push_error` | `session_id`, `event_id`, `node`, `task_json`, `error_type`, `error_message`, `ts` | `ReporterError("Failed to push error: <status>")` |
+| `SnapshotRecord` | `/api/push_snapshot` | `session_id`, `snapshot`, `timestamp` (the `time.time()` at send time) | `ReporterError("Failed to push snapshot: <status>")` |
 
 > `ReporterError` is caught by the background loop of `BaseSpout` and printed with a traceback; it does **not** terminate the thread. That record is discarded and subsequent records keep being pushed.
 
@@ -117,44 +122,72 @@ class NullPushSpout(BaseSpout):
 
 ## PushInlet
 
-`PushInlet` inherits both `BaseInlet` and `Observer`:
+`PushInlet` inherits only `BaseInlet`:
 
-- As an `Observer`, it implements `on_event(event)` and uses `match event` to convert the three event types into `PushRecord`;
-- As a `BaseInlet`, it binds a push spout via `bind_spout(spout)` and enqueues with `send(record)` inherited from `BaseInlet`;
-- It provides `push_snapshot(snapshot)` so that `PushSnapshotHandler` can push status snapshots directly per tick.
+- binds a push spout via `bind_spout(spout)`;
+- `send(record)` sends one `PushRecord` into the spout queue;
+- it is not responsible for event translation — the mapping from events to records is done by `PushObserver`.
+
+## PushObserver
+
+```python
+class PushObserver(Observer):
+    def __init__(
+        self,
+        session_id: str,
+        base_url: str,
+        metrics_view: MetricsView,
+        timeout: float = 3.0,
+    ) -> None: ...
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+    def on_event(self, event: Event) -> None: ...
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None: ...
+```
+
+| Parameter | Description |
+|------|------|
+| `session_id` | Reporting session identifier, submitted to the server along with each record |
+| `base_url` | Base address of the remote service |
+| `metrics_view` | Read-only view of the metrics, used to supplement the final-state snapshot when the graph ends |
+| `timeout` | Timeout of a single push request in seconds, default `3.0` |
+
+The constructor creates `PushSpout` and binds `PushInlet`; `start()` / `stop()` are forwarded directly to the spout.
 
 ### Event Mapping
 
 | Event | Generated Record | Description |
 |------|-----------|------|
-| `GraphStartEvent` | `kind="graph_start"` | Graph metadata, nodes/edges/source nodes, node metadata |
-| `GraphEndEvent` | `kind="graph_end"` | Session shutdown notification; after receiving it the server marks the session as finished, but session data and the error store are kept |
-| `TaskFailEvent` | `kind="task_fail"` | `task_json` is converted by `to_persisted_payload(event.task)`; `error_type` is the exception class name, `error_message` is `str(exception)`, `ts` is the current wall-clock time |
+| `GraphStartEvent` | `GraphStartRecord` | Graph metadata, nodes/edges/source nodes, node metadata |
+| `GraphEndEvent` | `SnapshotRecord` → `GraphEndRecord` | Pushes the final-state snapshot first, then notifies session shutdown; after receiving the shutdown the server marks the session as finished, but session data and the error store are kept |
+| `TaskFailEvent` | `TaskFailRecord` | Failed task information and exception summary |
 | Other events | None | `case _: pass`, silently ignored |
 
-> In `PushInlet`, `GraphEndEvent` only produces `graph_end` (the shutdown notification). The same event is also used by `PushSnapshotHandler` to push one final-state snapshot; the two are independent observers, see [`core_snapshot.md`](./core_snapshot.md) for details.
+> Both records of `GraphEndEvent` are enqueued consecutively **within the same handler**, so the final-state snapshot is always sent before `shutdown_session`, independent of observer registration order.
+
+### For Ticker Use
+
+`push_snapshot(snapshot)` does not depend on observer events; it is called per tick by `SnapshotTicker`: it wraps the snapshot into a `SnapshotRecord` and enqueues it, performing no network IO.
 
 ## Usage Example
 
-The example below uses a subclass of `NullPushSpout` to print record contents without sending any network request:
+### Handling Events Through `PushObserver`
+
+When not `start()`ed, no network request is issued and records stay in the queue, so they can be inspected offline:
 
 ```python
-from celestialflow.observer import GraphEndEvent, GraphStartEvent, TaskFailEvent
-from celestialflow.reporter import NullPushSpout, PushInlet
+from celestialflow.observer import GraphEndEvent, GraphStartEvent, MetricsObserver
+from celestialflow.reporter import PushObserver
 
+metrics = MetricsObserver()
+observer = PushObserver(
+    session_id="demo-session",
+    base_url="http://127.0.0.1:5005",
+    metrics_view=metrics,
+)
 
-class PrintSpout(NullPushSpout):
-    """Prints record contents but sends no HTTP request."""
-
-    def _handle_record(self, record) -> None:
-        print(f"kind={record.kind}, graph={record.graph}, node={record.node}")
-
-
-spout = PrintSpout()
-inlet = PushInlet().bind_spout(spout)
-spout.start()
-
-inlet.on_event(
+observer.on_event(
     GraphStartEvent(
         graph="Demo",
         graph_mode="thread",
@@ -166,35 +199,77 @@ inlet.on_event(
         node_meta={"A": {}},
     )
 )
-inlet.on_event(
-    TaskFailEvent(
-        node="A",
-        task=1,
-        task_repr="1",
-        exception=ValueError("bad value"),
-        task_id=1,
-        error_id=2,
-    )
-)
-inlet.push_snapshot({"A": {"status": 2, "tasks_succeeded": 0}})
-inlet.on_event(GraphEndEvent(graph="Demo", end_time=2.0, elapsed=2.0))
+observer.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
 
-spout.stop()
+queue = observer._spout.get_queue()  # for demonstration/testing only; production code should not access internal fields
+print(type(queue.get()).__name__)    # GraphStartRecord
+print(type(queue.get()).__name__)    # SnapshotRecord
+print(type(queue.get()).__name__)    # GraphEndRecord
+```
+
+### Using Records Directly with `NullPushSpout`
+
+```python
+from celestialflow.reporter import (
+    GraphStartRecord,
+    NullPushSpout,
+    PushInlet,
+    SnapshotRecord,
+    TaskFailRecord,
+)
+
+
+class PrintSpout(NullPushSpout):
+    """Prints the record type but sends no HTTP request."""
+
+    def _handle_record(self, record) -> None:
+        print(type(record).__name__)
+
+
+spout = PrintSpout()
+inlet = PushInlet().bind_spout(spout)
+spout.start()
+try:
+    inlet.send(
+        GraphStartRecord(
+            graph="Demo",
+            graph_mode="thread",
+            start_time=0.0,
+            is_dag=True,
+            nodes=["A"],
+            edges={"A": []},
+            source_nodes=["A"],
+            node_meta={"A": {}},
+        )
+    )
+    inlet.send(
+        TaskFailRecord(
+            event_id=2,
+            node="A",
+            task_json=1,
+            error_type="ValueError",
+            error_message="bad value",
+            ts=1.0,
+        )
+    )
+    inlet.send(SnapshotRecord(snapshot={"A": {"status": 2}}))
+finally:
+    spout.stop()
 ```
 
 Output (same order as enqueueing):
 
 ```text
-kind=graph_start, graph=Demo, node=
-kind=task_fail, graph=, node=A
-kind=snapshot, graph=, node=
-kind=graph_end, graph=Demo, node=
+GraphStartRecord
+TaskFailRecord
+SnapshotRecord
 ```
 
 ## Notes
 
-1. **Records are immutable**: `PushRecord` is a `frozen=True, slots=True` data class and cannot be modified after construction; the sending thread only reads it.
+1. **Records are immutable**: all records are `frozen=True, slots=True` data classes and cannot be modified after construction; the sending thread only reads them.
 2. **Failed pushes lose records**: there is currently no retry queue; a single failure only prints a traceback and discards the record.
 3. **The session is managed by the spout**: `PushSpout` creates the `requests.Session` on `start()` and closes it on `stop()`; callers must not reuse its internal session.
 4. **Record order is queue order**: `BaseSpout.stop()` puts the termination signal at the tail of the queue, so records enqueued before calling `stop()` are fully processed first.
-5. **`push_snapshot` performs no network IO**: it only wraps the snapshot into a `PushRecord` and enqueues it; the actual sending is done in the `PushSpout` background thread.
+5. **`push_snapshot` performs no network IO**: it only wraps the snapshot into a `SnapshotRecord` and enqueues it; the actual sending is done in the `PushSpout` background thread.
+6. **Graph-end order is fixed**: the final-state snapshot and the shutdown notification are enqueued consecutively by the same `PushObserver`, so the order does not depend on the observer registration order of `assembly`.

@@ -1,12 +1,10 @@
 # tests/persist/test_sqlite.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
 
-`celestialflow.persist.util_sqlite` の sqlite ユーティリティ関数を検証し、テーブルとインデックスの作成、レコードの正規化、単一挿入、状態遷移（failed / success）、リトライ情報の更新、event_id による削除、ノード別ペア読み取りなどの機能が正確かつ信頼できることを確認します。
-
-> 本テストファイルは歴史的な `test_splite.py` から改名されました。テストクラス名 `TestSpliteUtils` は歴史的な綴り（本来は `TestSqliteUtils`）を踏襲しており、ここではソースコードに合わせてそのまま残します。
+`celestialflow.persist.util_sqlite` の sqlite ユーティリティ関数を検証し、テーブルとインデックスの作成、状態 / イベントの正規化、単一挿入、イベント親辺の書き込み、状態遷移（failed / success / skipped / retry）、`input_event_id` による削除、ノードまたはイベント ID による読み取りなどの機能が正確かつ信頼できることを確認します。
 
 ## コアテスト対象
 
@@ -14,14 +12,20 @@
 
 | 関数 | 説明 |
 |------|------|
-| `connect_db` | 接続を確立し（`check_same_thread=False`、WAL、`synchronous=NORMAL`）、records テーブルとインデックスを自動作成。旧ライブラリでカラムが欠落している場合は `retry_times` を自動補完 |
-| `normalize_record` | レコードを sqlite 書き込み可能形式に正規化する；`event_id` を持たないメタ情報行は `None` を返し、業務レコードが `node` または `status` を欠く場合は `KeyError` を送出 |
-| `insert_record` | 既存の接続上にレコードを 1 件挿入する。メタ情報行は `False`、実際に挿入した場合は `True` を返す |
-| `row_to_record_dict` | `sqlite3.Row` を対外的なレコード辞書に変換し、`task_json` / `result_json` を Python オブジェクトにデシリアライズする |
-| `promote_record_to_failed_by_event_id` | 状態を failed に更新し、`event_id` をエラーイベント ID に置き換え、エラー情報とタイムスタンプを書き込む |
-| `promote_record_to_success_by_event_id` | 状態を success に更新し、結果とタイムスタンプを書き込み、元の `event_id` を保持する |
-| `update_retry_by_event_id` | レコードのリトライ回数と直近のエラー情報を更新し、状態は変更しない；レコードが存在しない場合は `False` を返す |
-| `delete_record_by_event_id` | event_id でレコードを削除する |
+| `connect_db` | 接続を確立し（`check_same_thread=False`、WAL、`synchronous=NORMAL`、`foreign_keys=ON`）、`status` / `events` / `event_parents` テーブルとインデックスを作成する |
+| `normalize_record` | 状態レコードの正規化；`input_event_id` を持たないメタ情報行は `None` を返す；`node` / `status` を欠く場合は `KeyError` を送出；`current_event_id` のデフォルトは `input_event_id` |
+| `row_to_record_dict` | 状態行を対外的な辞書へ変換し、`task_json` / `result_json` をデシリアライズする |
+| `normalize_event_record` | イベントレコードの正規化；`event_id` を持たない場合は `None` を返す；`event_type` / `node` を欠く場合は `KeyError` を送出 |
+| `row_to_event_dict` | イベント行を対外的な辞書へ変換する |
+| `insert_record` | 単一の状態を挿入する。メタ情報行は `False` を返す |
+| `insert_event` | 単一のライフサイクルイベントを挿入する。メタ情報行は `False` を返す |
+| `insert_event_parents` | イベントに親辺を書き込む；親イベントが存在しない場合はスキップし、実際に挿入した件数を返す |
+| `promote_record_to_failed_by_input_event_id` | `input_event_id` で状態を failed に変更し、`current_event_id` を進めてエラー情報を書き込む |
+| `promote_record_to_success_by_input_event_id` | `input_event_id` で状態を success に変更し、`current_event_id` を進めて結果を書き込む |
+| `update_retry_by_input_event_id` | `input_event_id` で pending のリトライ回数 / 直近のエラー / 現在のイベントポインタを更新する。状態は変更しない；レコードが存在しない場合は `False` を返す |
+| `delete_record_by_input_event_id` | `input_event_id` で状態を削除する |
+| `load_event_record` | イベント ID からイベントを読み取る。存在しない場合は `None` を返す |
+| `load_event_parent_ids` | イベント ID から親イベント ID リスト（昇順）を読み取る。存在しない場合は `[]` を返す |
 | `load_task_error_records` | ノード別に `(task_json, (error_type, error_message))` リストを読み取る |
 | `load_task_result_records` | ノード別に `(task_json, result_json)` リストを読み取る |
 
@@ -29,52 +33,74 @@
 
 | 補助関数 | 説明 |
 |----------|------|
-| `_insert_records(sqlite_path, records)` | `connect_db` + `insert_record` で 1 件ずつ書き込み、`sqlite3.IntegrityError`（`event_id` の重複）が発生した場合はスキップし、実際に書き込んだ件数を返す |
+| `_insert_records(sqlite_path, records)` | `connect_db` + `insert_record` で 1 件ずつ書き込み、`sqlite3.IntegrityError`（`input_event_id` の重複）が発生した場合はスキップし、実際に書き込んだ件数を返す |
 | `_fetch_records(sqlite_path, status)` | `connect_db` で `status` 別にクエリし、`row_to_record_dict` で辞書リストに変換してアサーション用に読み取る |
 
-## テストカバレッジマトリックス
+## テーブル構造とインデックス
 
-| テストクラス | ケース数 | カバレッジ対象 |
+| テーブル | フィールド |
+|----|------|
+| `status` | `id`、`input_event_id`、`current_event_id`、`ts`、`node`、`status`、`error_type`、`error_message`、`task_json`、`result_json`、`retry_times` |
+| `events` | `event_id`、`event_type`、`node`、`ts` |
+| `event_parents` | `event_id`、`parent_id` |
+
+インデックス：
+
+| インデックス | 作用 |
+|------|------|
+| `idx_status_input_event_id` | `status.input_event_id` の一意インデックス |
+| `idx_status_current_event_id` | `status.current_event_id` の一意インデックス |
+| `idx_status_status_id` | 状態でフィルタし `id` で並べる |
+| `idx_events_type_ts` | イベント型 + 時間でクエリする |
+| `idx_events_node_ts` | ノード + 時間でクエリする |
+| `idx_event_parents_parent_id` | あるイベントの子イベントを逆引きする |
+
+## テストカバレッジマトリクス
+
+| テストクラス | ケース数 | カバレッジ目標 |
 |--------|--------|---------|
-| `TestSpliteUtils` | 11 | 接続とテーブル/インデックス作成、正規化、挿入と読み取り、failed / success の状態遷移、リトライ更新（レコード欠落を含む）、event_id による削除、ノード別ペア読み取り |
+| `TestSpliteUtils` | 17 | テーブルとインデックスの作成、状態 / イベントの正規化、挿入と読み取り、イベント親辺（親イベント欠落を含む）、failed / success / retry の状態遷移、削除、ノード別ペア読み取り |
+
+> テストクラス名 `TestSpliteUtils` は歴史的な綴り（本来は `TestSqliteUtils`）であり、ここではソースコードに合わせてそのまま残します。
 
 ## 主要テストシナリオ
 
-### テーブル作成とインデックス
+### `test_connect_db_creates_table_and_indices`
 
-- `connect_db` は `records` テーブル、`idx_records_event_id`（ユニーク）、`idx_records_status_id` インデックスを自動作成。
-- `PRAGMA index_list(records)` で `idx_records_event_id` がユニークインデックスであることを確認。
-- テーブル構造のフィールド順序が `id / event_id / ts / node / status / error_type / error_message / task_json / result_json / retry_times` であることを照合し、`result_json` フィールドが存在することを確認。
+- `connect_db` は `status` / `events` / `event_parents` の 3 テーブルを自動作成します。
+- 6 つのインデックスがすべて存在することをアサートし、`PRAGMA index_list(status)` で `idx_status_input_event_id` が一意インデックスであることを確認します。
+- `status` のフィールド順序が `id / input_event_id / current_event_id / ts / node / status / error_type / error_message / task_json / result_json / retry_times`、`events` のフィールド順序が `event_id / event_type / node / ts` であることを照合します。
 
 ### 正規化
 
-- `event_id` を欠くメタ情報行（例：`timestamp` / `graph_name` のみ）は `normalize_record` が `None` を返す。
-- 業務レコードが `node` または `status` を欠く場合は `KeyError` を送出し、メッセージ中のフィールド名と一致する。
-- 有効なレコードは `event_id` / `node` / `status` / `error_type` / `error_message` / `ts` / `retry_times` などのフィールドに正規化され、`retry_times` はデフォルト 0、`task_json` は JSON 文字列にシリアライズされる。
+- `normalize_record`：メタ情報行（`timestamp` / `graph_name` のみ）は `None` を返す；有効なレコードは `input_event_id` / `current_event_id`（デフォルトは入力イベント ID と等しい）、`retry_times=0` を補完し、`task_json` を JSON 文字列へシリアライズします。
+- `normalize_record` は `node` または `status` を欠く場合に `KeyError` を送出し、メッセージに対応するフィールド名を含みます。
+- `normalize_record` は旧フィールド `event_id` のみを持ち `input_event_id` を持たない場合に `None` を返し、旧フィールドの互換読み取りは行いません。
+- `normalize_event_record`：`event_id` がない場合は `None`；有効なレコードはそのまま正規化される；`event_type` / `node` を欠く場合は `KeyError` を送出します。
 
 ### 挿入と読み取り
 
-- メタ情報行の `insert_record` は `False` を返し書き込まれない；2 件の有効なレコードは `True` を返す。
-- `_fetch_records` が `row_to_record_dict` 経由で読み戻す際、`task_json` は Python オブジェクトにデシリアライズされ、`result_json` は `None`、`id` は挿入順に自動増加する。
+- `insert_record` はメタ情報行に `False`、有効なレコードに `True` を返します；`_fetch_records` で読み戻すと `task_json` はデシリアライズ済み、`result_json` は `None`、`id` は挿入順に自動増加します。
+- `insert_event` はメタ情報行に `False`、有効なイベントに `True` を返します；`insert_event_parents(conn, 2, [1]) == 1`。
+- イベント 2 は `row_to_event_dict` / `load_event_record` で読み戻したフィールドが一致し、`load_event_parent_ids(db_path, 2) == [1]`。
+- 存在しないイベントの読み取り：`load_event_record(..., 999) is None`、`load_event_parent_ids(..., 999) == []`。
+- `insert_event_parents` は親イベントが欠落している場合（イベント 2 のみが存在し、親辺が `[1, 3]`）に `0` を返し、外部キーエラーも発生させず、どの辺も書き込みません。
 
 ### 状態遷移
 
-- `promote_record_to_failed_by_event_id`: waiting レコード（`event_id=9`）から新しいエラーイベント ID（19）へ移行し、`status="failed"`、`ts=9.5`、`error_type="RuntimeError"`、`error_message="boom"` を書き込み、`True` を返す。
-- `promote_record_to_success_by_event_id`: pending レコード（`event_id=8`）を success に昇格させ、元の `event_id` を保持し、`ts=8.5` と `result_json` を書き込み、`task_json` は変化しない。
-
-### リトライ更新
-
-- `update_retry_by_event_id`: pending レコードに `retry_times=2`、`ts`、`error_type` / `error_message` を書き込み、状態は `pending` のまま、`True` を返す。
-- 存在しない `event_id=999` への更新は `False` を返す。
+- `promote_record_to_failed_by_input_event_id`：waiting 状態（`input_event_id=9`）から `current_event_id=19` へ進め、`status="failed"`、`ts=9.5`、`error_type="RuntimeError"`、`error_message="boom"` を書き込み、`True` を返します。
+- `promote_record_to_success_by_input_event_id`：pending（`input_event_id=8`）から `current_event_id=18` へ進め、`status="success"`、`ts=8.5` と `result_json` を書き込み、`task_json` は変化しません。
+- `update_retry_by_input_event_id`：pending（`input_event_id=7`）に `retry_times=2`、`ts`、`error_type` / `error_message` と `current_event_id=17` を書き込み、状態は `pending` のまま、`True` を返します。
+- 存在しない `input_event_id=999` への更新は `False` を返します。
 
 ### 削除
 
-- `delete_record_by_event_id(conn, 2)` は `True` を返し、残った failed レコードの `event_id` は `[1, 3]`。
+- `delete_record_by_input_event_id(conn, 2)` は `True` を返し、残ったレコードの `input_event_id` は `[1, 3]`。
 
 ### ペア読み取り
 
 - `load_task_error_records(db_path, "s1")` は s1 の failed レコードのみを `id` 昇順で返し、要素は `(task_json, (error_type, error_message))`。
-- `load_task_result_records(db_path, "s8")` は `[(task_json, result_json)]` を返す。
+- `load_task_result_records(db_path, "s8")` は `[({"value": 8}, {"ok": True, "value": [1, 2, 3]})]` を返します。
 
 ## 実行方法
 
@@ -93,7 +119,8 @@ pytest tests/persist/test_sqlite.py -k "load_task" -v
 ## 注意事項
 
 - テストは `tmp_path` fixture を使用して一時 sqlite ファイルを作成し、テスト終了後に自動クリーンアップされます。
-- `sample_errors` fixture は 3 件の有効なエラーレコード + 1 件のメタ情報行をテストデータセットとして提供し、`sqlite_path` fixture は `tmp_path / "records.sqlite3"` パスを提供します。
+- `sample_errors` fixture は 3 件の有効なエラーレコード + 1 件のメタ情報行を提供します；有効なレコードは `input_event_id` フィールドを使用し、別途、旧フィールド `event_id` のみを持つレコードが受け付けられないことを検証するケースもあります。`sqlite_path` fixture は `tmp_path / "status.sqlite3"` パスを提供します。
 - すべての書き込み操作は `connect_db` が返す接続上で実行され、テスト自身が `commit()` と `close()` を行います。
-- sqlite `records` テーブルのノード識別フィールドは `node` であり、ノード別に読み取り / フィルタするすべての関数は `node` を基準とします。
+- `status.input_event_id` と `status.current_event_id` にはいずれも一意インデックスがあります；そのため `_insert_records` は重複 `input_event_id` による `IntegrityError` を捕捉してスキップします。
+- ノード識別フィールドは統一的に `node` であり、ノード別に読み取り / フィルタするすべての関数は `node` を基準とします。
 - 関連実装は `src/celestialflow/persist/util_sqlite.py` にあります。

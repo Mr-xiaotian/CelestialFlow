@@ -1,159 +1,163 @@
 # src/celestialflow/assembly/core_run.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`core_run.py` implements the two kinds of runtime resource assembly contexts of CelestialFlow:
+`core_run.py` implements two runtime resource assembly contexts, split by "whether remote reporting is enabled":
 
-- `run_graph_resources`: serves `TaskGraph.run()` / `TaskGraph.run_async()`, assembling metrics, lifecycle, and log, and additionally assembling remote reporting, task injection, and the ticker when a `ReportConfig` is passed;
-- `run_node_resources`: serves `TaskExecutor.run()` / `TaskExecutor.run_async()`, assembling only metrics, lifecycle, and log, without involving graph structure or reporting.
+- `run_local_resources`: the local run (no reporting) entry. Internally creates and registers the metrics observer, assembles the `lifecycle` / `log` observers, and drives the caller-provided tick hub with the clock. Both standalone `TaskExecutor` runs and `TaskGraph` runs with `report=None` go through here.
+- `run_reporting_resources`: the entry with remote reporting. Adds a `PushObserver` on top of the local resources, registers the status snapshot ticker and the task injection ticker into the tick hub, and uses the caller-provided `injection_target` as the landing point for remote injection.
 
-Both entries reuse the common logic of "create and register lifecycle / log observers → start → produce the database path → stop" through the private context `_persistence_resources()`.
+Both entries are `@contextmanager`s: they start the observers / tickers / clock on entry and reclaim them in a fixed reverse order on exit, with **`yield None` (the lifecycle database path is no longer produced)**.
 
 ## Public Functions
 
 ```python
 @contextmanager
-def run_graph_resources(
+def run_reporting_resources(
     observers: ObserverHub,
+    tickers: TickHub,
     injection_target: InjectionTarget,
     *,
-    log_level: str = DEFAULT_LOG_LEVEL,
-    report: ReportConfig | None = None,
-) -> Generator[Path | None, None, None]: ...
+    log_level: str,
+    interval: float,
+    report: ReportConfig,
+) -> Generator[None, None, None]: ...
 
 
 @contextmanager
-def run_node_resources(
+def run_local_resources(
     observers: ObserverHub,
+    tickers: TickHub,
     *,
-    log_level: str = DEFAULT_LOG_LEVEL,
-) -> Generator[Path | None, None, None]: ...
+    log_level: str,
+    interval: float,
+) -> Generator[None, None, None]: ...
 ```
 
 ### Parameter Description
 
-| Parameter | Applicable Entry | Type | Default | Description |
-|------|---------|------|--------|------|
-| `observers` | Both | `ObserverHub` | Required | Observer hub within the run scope; the entry appends metrics, persistence, and reporting observers to it |
-| `injection_target` | Graph-level | `InjectionTarget` | Required | Task injection target, usually `TaskGraph` itself; must implement `inject_tasks()` and `inject_terminations()` |
-| `log_level` | Both | `str` | `DEFAULT_LOG_LEVEL` (`"INFO"`) | Filter level of `LogObserver`; normalized to uppercase by `normalize_log_level()` on entry |
-| `report` | Graph-level | `ReportConfig \| None` | `None` | Remote reporting configuration; `None` means completely disabling reporting, injection, and the ticker |
+| Parameter | Applicable Entry | Type | Description |
+|------|---------|------|------|
+| `observers` | Both | `ObserverHub` | The run subject's own observer hub; the entry appends the metrics, persistence, and reporting observers to it |
+| `tickers` | Both | `TickHub` | The run subject's own tick hub; the entry uses it as the clock root and, in reporting mode, registers two tickers into it |
+| `injection_target` | Reporting entry | `InjectionTarget` | Task injection target, usually `TaskGraph` itself; must implement `inject_tasks()` and `inject_terminations()` |
+| `log_level` | Both | `str` | Filter level of `LogObserver`; normalized to uppercase by `normalize_log_level()` on entry |
+| `interval` | Both | `float` | Clock base period (seconds); each ticker scales its actual period by its own `tick_period` |
+| `report` | Reporting entry | `ReportConfig` | Remote reporting configuration (required, no default); the address comes from `report.url` |
+
+> `log_level` / `interval` / `report` are all **keyword parameters without default values**. The defaults are supplied by the upper-level run entries: `TaskGraph.run()` / `run_async()` / `restore_db()` and `BaseTaskNode.run()` / `run_async()` / `restore()` all use `DEFAULT_LOG_LEVEL` and `DEFAULT_TICK_INTERVAL` as their own parameter defaults and pass them down explicitly.
 
 ### Return Value and Exceptions
 
-- Return value (`with ... as db_path`): `Path | None`, the SQLite file path created after the lifecycle spout starts; it is not `None` after a normal startup.
+- The context does not produce a value (`with ...:` without `as`); obtain the lifecycle database path via `observers.find(LifecycleObserver)`.
 - `InvalidOptionError`: `log_level` is not in the allowed set of `LEVEL_DICT`.
-- `ConfigurationError`: `log_level` is not a string (thrown by `normalize_log_level()`).
-- Exceptions thrown inside the context body continue to propagate outward after resource cleanup completes.
+- `ConfigurationError`: `log_level` is not a string (thrown by `normalize_log_level()`), or `interval <= 0` (thrown at `TickClock` construction).
+- Exceptions thrown inside the context body continue to propagate outward after resource reclamation completes.
 
-## Private Helper: `_persistence_resources`
+## Assembly Content
 
-```python
-@contextmanager
-def _persistence_resources(
-    observers: ObserverHub,
-    metrics_view: MetricsObserver,
-    log_level: str,
-) -> Generator[Path | None, None, None]: ...
-```
+| Resource | `run_local_resources` | `run_reporting_resources` |
+|------|:---------------------:|:-------------------------:|
+| `MetricsObserver` (metrics write model, created and registered internally) | ✅ | ✅ |
+| `LifecycleObserver` | ✅ | ✅ |
+| `LogObserver(metrics, log_level)` | ✅ | ✅ |
+| `PushObserver(session_id, report.url, metrics)` | ❌ | ✅ |
+| `SnapshotTicker(metrics, push)` | ❌ | ✅ Registered into `tickers` |
+| `InjectionTicker(report.url, session_id, injection_target)` | ❌ | ✅ Registered into `tickers` |
+| `TickClock(interval, tickers)` | ✅ | ✅ |
 
-Responsibilities:
+Neither entry directly manipulates `LifecycleSpout` / `LogSpout` / `LogInlet` / `PushInlet` / `PushSpout` anymore: these objects are encapsulated inside the `LifecycleObserver` / `LogObserver` / `PushObserver` facades, and the assembly layer only interacts with the observer facades.
 
-1. Create `LifecycleObserver()` and `LogObserver(metrics_view, log_level)`;
-2. Register both to `observers` in the order **lifecycle → log**;
-3. Call `lifecycle.start()` and `log.start()` in sequence, then `yield lifecycle.db_path`;
-4. Call `lifecycle.stop()` and `log.stop()` in sequence in `finally`.
-
-> `run_graph_resources` / `run_node_resources` no longer create `LifecycleSpout` / `LogSpout` / `LifecycleInlet` / `LogInlet` themselves. These objects are fully encapsulated inside the `LifecycleObserver` / `LogObserver` facades, and the assembly entries only interact with the observer facades.
-
-## Graph-Level Resource Assembly Order
+## Startup Order
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Caller as Caller
-    participant RG as run_graph_resources
+    participant R as run_*_resources
     participant Hub as ObserverHub
-    participant P as _persistence_resources
-    participant Spout as PushSpout
-    participant Tick as Ticker
+    participant TH as TickHub
+    participant Clk as TickClock
 
-    Caller->>RG: Enter with
-    RG->>RG: normalize_log_level(log_level)
-    RG->>Hub: add_observer(MetricsObserver)
-    alt report is not None
-        RG->>RG: Generate session_id, create PushSpout / PushInlet / requests.Session
-        RG->>RG: Create TickHub, PushSnapshotHandler, InjectionHandler, Ticker(1.0s)
-        RG->>Hub: add_observer(PushSnapshotHandler)
-        RG->>Hub: add_observer(PushInlet)
+    Caller->>R: Enter with (passing observers / tickers)
+    R->>R: normalize_log_level(log_level)
+    R->>R: Create MetricsObserver / LifecycleObserver / LogObserver
+    opt Reporting entry
+        R->>R: Generate session_id(uuid4().hex)<br/>Create PushObserver
+        R->>TH: add_ticker(SnapshotTicker)
+        R->>TH: add_ticker(InjectionTicker)
     end
-    RG->>P: Enter _persistence_resources
-    P->>Hub: add_observer(LifecycleObserver)
-    P->>Hub: add_observer(LogObserver)
-    P->>P: lifecycle.start() / log.start()
-    P-->>RG: yield lifecycle.db_path
-    opt report is not None
-        RG->>Spout: start()
-        RG->>Tick: start()
-    end
-    RG-->>Caller: yield db_path
-    Caller->>RG: Exit with
-    opt report is not None
-        RG->>Tick: stop()
-    end
-    RG->>P: Exit _persistence_resources
-    P->>P: lifecycle.stop() / log.stop()
-    opt report is not None
-        RG->>Spout: stop()
-        RG->>RG: session.close()
-    end
+    R->>Hub: add_observer(metrics / lifecycle / log [/ push])
+    R->>R: clock = TickClock(interval, tickers)
+    R->>Hub: observers.start()
+    R->>TH: tickers.start()
+    R->>Clk: clock.start()
+    R-->>Caller: yield None
+    Caller->>R: Exit with
+    R->>Clk: clock.stop()
+    R->>TH: tickers.stop()
+    R->>Hub: observers.stop()
 ```
 
-### Registration Order (When `report` Is Not `None`)
+Registration order (identical for both): `MetricsObserver` → `LifecycleObserver` → `LogObserver` (the reporting entry additionally appends `PushObserver`). The metrics write model is registered first so that `LogObserver` and `PushObserver` can already read the latest counts when they read the metrics view.
 
-| Order | Observer | Purpose |
-|:----:|--------|------|
-| 1 | `MetricsObserver` | Metrics write model, read by logs and snapshots |
-| 2 | `PushSnapshotHandler` | Listens for `GraphEndEvent` to push the final-state snapshot |
-| 3 | `PushInlet` | Converts graph start, graph end, and task failure events into push records |
-| 4 | `LifecycleObserver` | Writes the task lifecycle to SQLite |
-| 5 | `LogObserver` | Writes runtime logs to a text file |
-
-> **Why must the snapshot handler be registered before `PushInlet`?** `ObserverHub` dispatches events synchronously in registration order. When `GraphEndEvent` is received, the `PushSnapshotHandler` enqueues the final-state snapshot first, and only then does `PushInlet` enqueue `graph_end` (the session shutdown notification). The push spout's queue is FIFO, so the server is guaranteed to receive the final-state snapshot before `shutdown_session`, and there is no race where "the session has ended but the final state has not arrived yet".
+The startup order is fixed as **observers → ticker resources → clock**: the clock starts last, ensuring that observers and all tickers are ready when the first beat arrives (tickers added at runtime via `TickHub.add_ticker` are also `start()`ed immediately when the hub is already running).
 
 ## Teardown Order
 
-When exiting the `with` block, resources are reclaimed in the following order:
-
 ```mermaid
 flowchart LR
-    A["ticker.stop()<br/>Stop producing new ticks"] --> B["lifecycle.stop()<br/>Commit and close SQLite"]
-    B --> C["log.stop()<br/>Close the log file"]
-    C --> D["push_spout.stop()<br/>Drain the queue, then close the HTTP session"]
-    D --> E["session.close()<br/>Release shared connections"]
+    A["clock.stop()<br/>Stop producing new beats"] --> B["tickers.stop()<br/>Release each ticker's resources"]
+    B --> C["observers.stop()<br/>Close lifecycle / log / push"]
 ```
 
 | Order | Operation | Reason |
 |:----:|------|------|
-| 1 | `ticker.stop()` | Cut off the time-driven source first, to avoid producing further snapshots or injection requests during teardown |
-| 2 | `lifecycle.stop()` | Commit remaining transactions and close the SQLite connection |
-| 3 | `log.stop()` | Close the log file handle |
-| 4 | `push_spout.stop()` | The spout's `stop()` sends a termination signal first; final-state snapshots / shutdown notifications already in the queue are processed before exit |
-| 5 | `session.close()` | Close the `requests.Session` shared by reporting and injection |
+| 1 | `clock.stop()` | Cut off the time source first, to avoid producing further snapshots or injection requests during teardown |
+| 2 | `tickers.stop()` | Stop the resources held by each ticker in reverse registration order (including tickers added dynamically at runtime); a single failure does not interrupt the remaining reclamation |
+| 3 | `observers.stop()` | Stop all observers: close the lifecycle SQLite and log file, and let `PushObserver` drain its push queue before closing the HTTP session |
 
-> Note: `ticker.stop()` is in the **inner** `finally` of `_persistence_resources`, while `push_spout.stop()` / `session.close()` are in the **outer** `finally`. Therefore, whether an exception is thrown in the context body, during ticker startup, or during persistence resource startup, already-created resources are reclaimed in the relative order described above.
+The three `try/finally` layers are nested level by level: even if `clock.stop()` throws, `tickers.stop()` and `observers.stop()` still run; conversely, if the `observers.start()` stage fails, the subsequent `finally` still stops the objects that were already created.
+
+## Reporting Cadence
+
+`TickClock` uses `interval` seconds as the base period, and a ticker's actual period is `interval * tick_period`:
+
+| Ticker | `tick_period` | Actual period with default `interval=1.0` | Behavior |
+|--------|:-------------:|:------------------------------:|------|
+| `SnapshotTicker` | 1 (inherits the default) | 1 second | Reads whole-graph metrics and hands them to `PushObserver`, which asynchronously pushes the status snapshot |
+| `InjectionTicker` | 5 | 5 seconds | GET `/api/pull_injection`, handing tasks and terminators to `injection_target` |
+
+The final-state snapshot and session shutdown at graph end are pushed in order by `PushObserver` on `GraphEndEvent`, without relying on the ticker's next beat.
 
 ## Usage Examples
 
-### Graph-Level: Reporting Disabled
+### Local Run (No Reporting)
+
+```python
+from celestialflow.assembly import run_local_resources
+from celestialflow.observer import ObserverHub
+from celestialflow.ticker import TickHub
+
+hub = ObserverHub()
+tickers = TickHub()
+
+with run_local_resources(hub, tickers, log_level="info", interval=1.0):
+    # The run subject (node or graph) executes here; events are dispatched via the hub to
+    # MetricsObserver / LifecycleObserver / LogObserver
+    pass
+```
+
+### Enabling Remote Reporting
 
 ```python
 from collections.abc import Iterable, Mapping
-from pathlib import Path
 from typing import Any
 
-from celestialflow.assembly import run_graph_resources
+from celestialflow.assembly import run_reporting_resources
 from celestialflow.observer import ObserverHub
+from celestialflow.runtime import ReportConfig
+from celestialflow.ticker import TickHub
 
 
 class DemoGraph:
@@ -166,70 +170,44 @@ class DemoGraph:
         print("Terminator injection:", list(nodes))
 
 
-hub = ObserverHub()
-graph = DemoGraph()
-with run_graph_resources(hub, graph, log_level="info") as db_path:
-    assert db_path is None or Path(db_path).exists()
-    graph.inject_tasks({"A": [1, 2, 3]})
-    graph.inject_terminations(["A"])
-```
-
-### Graph-Level: Reporting Enabled
-
-```python
-from celestialflow.assembly import run_graph_resources
-from celestialflow.observer import ObserverHub
-from celestialflow.runtime import ReportConfig
-
-
-class DemoGraph:
-    def inject_tasks(self, tasks) -> None:
-        print("Task injection:", tasks)
-
-    def inject_terminations(self, nodes) -> None:
-        print("Terminator injection:", list(nodes))
-
-    def start(self) -> None:
-        print("Graph starts executing")
-
-
-graph = DemoGraph()
-
-# Assume a reporting service exists at 127.0.0.1:5005; when the service is unavailable,
-# push failures are only printed as tracebacks in the PushSpout background thread and
-# will not interrupt task graph execution.
-with run_graph_resources(
+# Assume a reporting service exists at 127.0.0.1:5005; when it is unavailable, push failures
+# are only handled in the PushObserver background thread and will not interrupt task graph execution.
+with run_reporting_resources(
     ObserverHub(),
-    injection_target=graph,
+    TickHub(),
+    injection_target=DemoGraph(),
     log_level="debug",
+    interval=1.0,
     report=ReportConfig("http://127.0.0.1:5005"),
-) as db_path:
-    graph.start()
+):
+    print("Graph executing...")
 ```
 
-After reporting is enabled, the ticker uses `1.0s` as the base period:
-
-| Handler | `tick_period` | Actual Period | Behavior |
-|--------|:-------------:|:--------:|------|
-| `PushSnapshotHandler` | 1 | 1 second | Reads the whole-graph metrics and pushes a status snapshot; additionally pushes the final state when the graph ends |
-| `InjectionHandler` | 5 | 5 seconds | Pulls tasks and terminators from `/api/pull_injection` and injects them |
-
-### Node-Level
+### Adding Tickers Dynamically at Runtime
 
 ```python
-from celestialflow.assembly import run_node_resources
+from celestialflow.assembly import run_local_resources
 from celestialflow.observer import ObserverHub
+from celestialflow.ticker import TickEvent, TickHub, Ticker
 
-hub = ObserverHub()
-with run_node_resources(hub, log_level="warning") as db_path:
-    print("lifecycle database:", db_path)
+
+class Heartbeat(Ticker):
+    tick_period = 3
+
+    def on_tick(self, event: TickEvent) -> None:
+        print(f"heartbeat seq={event.seq}")
+
+
+tickers = TickHub()
+with run_local_resources(ObserverHub(), tickers, log_level="info", interval=0.5):
+    tickers.add_ticker(Heartbeat())  # The hub is already running, so adding starts it immediately
 ```
 
 ## Notes
 
-1. **Do not enter the same hub repeatedly**: Each entry appends new metrics / lifecycle / log observers, so repeated entry doubles counts and duplicates logs.
-2. **The reporting chain is "assembled on demand"**: When `report=None`, no `PushSpout`, `PushInlet`, `PushSnapshotHandler`, `InjectionHandler`, `Ticker`, or `requests.Session` is created, and there is no network IO at all.
-3. **The injection target is only used at graph level**: `run_node_resources` does not accept `injection_target`, so a standalone running node will not be injected with tasks remotely.
-4. **`PushSpout` starts before `Ticker`**: This ensures the push channel is ready when the first tick arrives.
-5. **Teardown may throw exceptions**: `stop()` of the spout / ticker throws `RuntimeStateError` if the background thread does not exit on time; in that case the remaining cleanup is still carried out by the outer `finally`.
-6. **The database path comes from the lifecycle spout**: `db_path` becomes available only after `lifecycle.start()`, so it can be obtained as soon as the context is entered; the path remains readable after exit.
+1. **Do not enter the same hub repeatedly**: Each entry appends new metrics / lifecycle / log (and reporting) observers; repeated entry doubles the counts and duplicates logs.
+2. **The reporting chain is assembled on demand**: Callers with `report=None` should use `run_local_resources`; in that case no `PushObserver`, `SnapshotTicker`, or `InjectionTicker` is created, and there is no network IO at all. Which entry to use is decided by `TaskGraph._run_resources()`.
+3. **Standalone node runs have no injection target**: `run_local_resources` does not accept `injection_target`, so a standalone running node will not be injected with tasks remotely.
+4. **Start ticker resources first, then the clock**: This ensures each ticker is ready when the first beat arrives.
+5. **Teardown may throw exceptions**: `stop()` of a ticker / spout throws `RuntimeStateError` when its background thread does not exit on time; the remaining cleanup is then still carried out by the outer `finally`.
+6. **The context does not produce a db_path**: The lifecycle database path is held by `LifecycleObserver`; obtain it via `find(...)` on the observer hub.

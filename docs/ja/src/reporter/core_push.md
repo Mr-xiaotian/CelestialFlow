@@ -1,61 +1,66 @@
 # src/celestialflow/reporter/core_push.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
-`core_push.py` は CelestialFlow の**プッシュチャネル**を定義します。グラフ起動、グラフ終了、タスク失敗、状態スナップショットを統一的に `PushRecord` として表現し、バックグラウンドスレッド `PushSpout` がレコード種別に応じて異なる HTTP エンドポイントを呼び出します。
+`core_push.py` は CelestialFlow の**プッシュチャネル**を定義します。グラフ起動、グラフ終了、タスク失敗、状態スナップショットをそれぞれ独立した不変レコードとして表現し、バックグラウンドスレッド `PushSpout` がレコード種別に応じて異なる HTTP エンドポイントを呼び出します。`PushObserver` はファサードとして、観測イベントをレコードに変換してエンキューします。
 
-本ファイルには 4 つのコアオブジェクトが含まれます：
+## コアオブジェクト
 
 | オブジェクト | 型 | 責務 |
 |------|------|------|
-| `PushKind` | 型エイリアス | レコード種別：`"graph_start"` / `"graph_end"` / `"task_fail"` / `"snapshot"` |
-| `PushRecord` | `frozen` + `slots` データクラス | プッシュ待ちの 1 レコード。フィールドはイベント種別ごとにグループ化 |
-| `PushSpout` | `BaseSpout` サブクラス | バックグラウンドでキューを消費し、`kind` に応じて HTTP リクエストをプッシュ |
+| `GraphStartRecord` | `frozen` + `slots` データクラス | グラフメタ情報のプッシュレコード |
+| `GraphEndRecord` | `frozen` + `slots` データクラス | セッションのオフライン通知レコード。フィールドを持たない |
+| `TaskFailRecord` | `frozen` + `slots` データクラス | タスク失敗のプッシュレコード |
+| `SnapshotRecord` | `frozen` + `slots` データクラス | グラフレベルの状態スナップショットのプッシュレコード |
+| `PushRecord` | 型エイリアス | 4 種類のレコードのユニオン型 |
+| `PushSpout` | `BaseSpout` サブクラス | バックグラウンドでキューを消費し、レコード種別に応じて HTTP リクエストをプッシュ |
 | `NullPushSpout` | `BaseSpout` サブクラス | 空実装。消費後すぐに破棄 |
-| `PushInlet` | `BaseInlet` + `Observer` | 観測イベントと状態スナップショットを `PushRecord` に変換し、`send()` でエンキュー |
+| `PushInlet` | `BaseInlet` サブクラス | レコードをバインド済みの spout キューへ送り込む |
+| `PushObserver` | `Observer` サブクラス | ファサード：イベント / スナップショット → レコード。spout の起動 / 停止も管理 |
 
-## PushRecord
+## レコード型
 
 ```python
-type PushKind = Literal["graph_start", "graph_end", "task_fail", "snapshot"]
+@dataclass(frozen=True, slots=True)
+class GraphStartRecord:
+    graph: str
+    graph_mode: str
+    start_time: float
+    is_dag: bool
+    nodes: list[str]
+    edges: dict[str, list[str]]
+    source_nodes: list[str]
+    node_meta: dict[str, dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
-class PushRecord:
-    kind: PushKind
-    # GraphStartEvent フィールド
-    graph: str = ""
-    graph_mode: str = ""
-    start_time: float = 0.0
-    is_dag: bool = False
-    nodes: list[str] = field(default_factory=list[str])
-    edges: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
-    source_nodes: list[str] = field(default_factory=list[str])
-    node_meta: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
-    # GraphEndEvent フィールド
-    end_time: float = 0.0
-    elapsed: float = 0.0
-    # TaskFailEvent フィールド
-    event_id: int = 0
-    node: str = ""
-    task_json: Any = None
-    error_type: str = ""
-    error_message: str = ""
-    ts: float = 0.0
-    # 状態スナップショットフィールド
-    snapshot: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+class GraphEndRecord: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TaskFailRecord:
+    event_id: int
+    node: str
+    task_json: Any
+    error_type: str
+    error_message: str
+    ts: float
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRecord:
+    snapshot: dict[str, dict[str, Any]]
+
+
+type PushRecord = GraphStartRecord | GraphEndRecord | TaskFailRecord | SnapshotRecord
 ```
 
-`kind` がどのフィールドを有効にするかを決め、残りのフィールドはデフォルト値を保ちます：
-
-| `kind` | 有効なフィールド | 対応するイベント / ソース |
-|--------|---------|----------------|
-| `"graph_start"` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | `GraphStartEvent` |
-| `"graph_end"` | `graph`、`end_time`、`elapsed` | `GraphEndEvent` |
-| `"task_fail"` | `event_id`、`node`、`task_json`、`error_type`、`error_message`、`ts` | `TaskFailEvent` |
-| `"snapshot"` | `snapshot` | `PushInlet.push_snapshot()`（`PushSnapshotHandler` が拍ごとに呼び出す） |
-
-> `graph` フィールドは `graph_start` と `graph_end` の両方で使われます。`graph_end` レコードは `end_time` / `elapsed` を保持していますが、現在の `PushSpout` のオフライン通知は `session_id` のみを送信するため、この 2 つのフィールドは `/api/shutdown_session` のリクエストボディには現れません。
+| レコード | ソース | 説明 |
+|------|------|------|
+| `GraphStartRecord` | `GraphStartEvent` | グラフ名、グラフモード、起動時刻、DAG かどうか、ノード、エッジ、ソースノード、ノードメタ情報 |
+| `GraphEndRecord` | `GraphEndEvent` | 「セッションのオフライン通知」のみを表す。セッション識別子は `PushSpout` が一律に付与し、レコード自体はフィールドを持たない |
+| `TaskFailRecord` | `TaskFailEvent` | `task_json` は `to_persisted_payload(event.task)` で変換。`error_type` は例外クラス名、`error_message` は `str(exception)`、`ts` は現在の壁時計時刻 |
+| `SnapshotRecord` | 周期スナップショットまたは終態スナップショット | ノード名から状態辞書へのマッピング |
 
 ## PushSpout
 
@@ -77,31 +82,31 @@ class PushSpout(BaseSpout):
 
 ライフサイクル：
 
-- `_before_start()`：再利用する `requests.Session` を作成します。
-- `_after_stop()`：そのセッションを閉じてクリアします。
-- spout が未起動の場合（`_session is None`）、`_handle_record()` は即座に戻り、レコードは黙って破棄されます。
+- `_before_start()`：再利用する `requests.Session` を作成します；
+- `_after_stop()`：そのセッションを閉じてクリアします；
+- spout が未起動の場合（`_session is None`）、`_push()` は即座に戻り、レコードは黙って破棄されます。
 
 ### プッシュディスパッチテーブル
 
 ```mermaid
 flowchart LR
-    Q["PushRecord キュー"] --> K{"record.kind"}
-    K -->|graph_start| A1["POST /api/push_graph_meta"]
-    K -->|graph_end| A2["POST /api/shutdown_session"]
-    K -->|task_fail| A3["POST /api/push_error"]
-    K -->|snapshot| A4["POST /api/push_snapshot"]
+    Q["PushRecord キュー"] --> M{"isinstance でマッチ"}
+    M -->|GraphStartRecord| A1["POST /api/push_graph_meta"]
+    M -->|GraphEndRecord| A2["POST /api/shutdown_session"]
+    M -->|TaskFailRecord| A3["POST /api/push_error"]
+    M -->|SnapshotRecord| A4["POST /api/push_snapshot"]
     A1 -->|非 2xx| E["ReporterError"]
     A2 -->|非 2xx| E
     A3 -->|非 2xx| E
     A4 -->|非 2xx| E
 ```
 
-| `kind` | エンドポイント | リクエストボディのフィールド | 失敗時の例外 |
-|--------|------|-----------|---------|
-| `graph_start` | `/api/push_graph_meta` | `session_id`、`graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | `ReporterError("Failed to push graph meta: <status>")` |
-| `graph_end` | `/api/shutdown_session` | `session_id` | `ReporterError("Failed to notify shutdown: <status>")` |
-| `task_fail` | `/api/push_error` | `session_id`、`event_id`、`node`、`task_json`、`error_type`、`error_message`、`ts` | `ReporterError("Failed to push error: <status>")` |
-| `snapshot` | `/api/push_snapshot` | `session_id`、`snapshot`、`timestamp`（送信時の `time.time()`） | `ReporterError("Failed to push snapshot: <status>")` |
+| レコード | エンドポイント | リクエストボディのフィールド | 失敗時の例外 |
+|------|------|-----------|---------|
+| `GraphStartRecord` | `/api/push_graph_meta` | `session_id`、`graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | `ReporterError("Failed to push graph meta: <status>")` |
+| `GraphEndRecord` | `/api/shutdown_session` | `session_id` | `ReporterError("Failed to notify shutdown: <status>")` |
+| `TaskFailRecord` | `/api/push_error` | `session_id`、`event_id`、`node`、`task_json`、`error_type`、`error_message`、`ts` | `ReporterError("Failed to push error: <status>")` |
+| `SnapshotRecord` | `/api/push_snapshot` | `session_id`、`snapshot`、`timestamp`（送信時の `time.time()`） | `ReporterError("Failed to push snapshot: <status>")` |
 
 > `ReporterError` は `BaseSpout` のバックグラウンドループが捕捉してトレースバックを出力し、スレッドを**終了させません**。該当レコードは破棄され、後続のレコードはプッシュされ続けます。
 
@@ -117,44 +122,72 @@ class NullPushSpout(BaseSpout):
 
 ## PushInlet
 
-`PushInlet` は `BaseInlet` と `Observer` の両方を継承します：
+`PushInlet` は `BaseInlet` のみを継承します：
 
-- `Observer` として、`on_event(event)` を実装し、`match event` で 3 種類のイベントを `PushRecord` に変換します；
-- `BaseInlet` として、`bind_spout(spout)` でプッシュ spout をバインドし、`BaseInlet` から継承した `send(record)` を呼び出してエンキューします；
-- `push_snapshot(snapshot)` を提供し、`PushSnapshotHandler` が拍ごとに状態スナップショットを直接プッシュできるようにします。
+- `bind_spout(spout)` で spout をバインドする；
+- `send(record)` で 1 つの `PushRecord` を spout キューへ送り込む；
+- イベントの変換は担当しない。イベントからレコードへのマッピングは `PushObserver` が行う。
+
+## PushObserver
+
+```python
+class PushObserver(Observer):
+    def __init__(
+        self,
+        session_id: str,
+        base_url: str,
+        metrics_view: MetricsView,
+        timeout: float = 3.0,
+    ) -> None: ...
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+    def on_event(self, event: Event) -> None: ...
+    def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None: ...
+```
+
+| パラメータ | 説明 |
+|------|------|
+| `session_id` | レポートのセッション識別子。レコードと合わせてサーバへ送信 |
+| `base_url` | リモートサービスのベースアドレス |
+| `metrics_view` | 指標の読み取り専用ビュー。グラフ終了時に終態スナップショットを補追するために使用 |
+| `timeout` | 単一プッシュリクエストのタイムアウト（秒）。デフォルト `3.0` |
+
+構築時に `PushSpout` を作成して `PushInlet` をバインドします。`start()` / `stop()` は spout へそのまま委譲されます。
 
 ### イベントマッピング
 
 | イベント | 生成されるレコード | 説明 |
 |------|-----------|------|
-| `GraphStartEvent` | `kind="graph_start"` | グラフメタ情報、ノード / エッジ / ソースノード、ノードメタ情報 |
-| `GraphEndEvent` | `kind="graph_end"` | セッションのオフライン通知。サーバは受信後にセッションを終了済みとしてマークするが、セッションデータとエラー格納庫は保持される |
-| `TaskFailEvent` | `kind="task_fail"` | `task_json` は `to_persisted_payload(event.task)` で変換。`error_type` は例外クラス名、`error_message` は `str(exception)`、`ts` は現在の壁時計時刻 |
+| `GraphStartEvent` | `GraphStartRecord` | グラフメタ情報、ノード / エッジ / ソースノード、ノードメタ情報 |
+| `GraphEndEvent` | `SnapshotRecord` → `GraphEndRecord` | 先に終態スナップショットを補追し、次にセッションのオフラインを通知する。サーバはオフラインを受信するとセッションを終了済みとしてマークするが、セッションデータとエラー格納庫は保持される |
+| `TaskFailEvent` | `TaskFailRecord` | 失敗タスクの情報と例外サマリ |
 | その他のイベント | なし | `case _: pass` で黙って無視 |
 
-> `GraphEndEvent` は `PushInlet` では `graph_end`（オフライン通知）のみを生成します。同じイベントは `PushSnapshotHandler` でも 1 回だけ終態スナップショットの追加プッシュに使われます。両者は独立した観測者です。詳細は [`core_snapshot.md`](./core_snapshot.md) を参照してください。
+> `GraphEndEvent` の 2 つのレコードは**同じハンドラ内で連続してエンキュー**されるため、終態スナップショットが必ず `shutdown_session` より先に送信され、観測者の登録順序に依存しません。
+
+### ticker からの利用
+
+`push_snapshot(snapshot)` は観測イベントに依存せず、`SnapshotTicker` が拍ごとに呼び出します。スナップショットを `SnapshotRecord` に包んでエンキューするだけで、ネットワーク IO は行いません。
 
 ## 使用例
 
-以下の例では `NullPushSpout` のサブクラスでレコード内容を出力し、ネットワークリクエストは一切送りません：
+### `PushObserver` でイベントを処理する
+
+`start()` していない場合はネットワークリクエストを発行せず、レコードはキューに残るためオフラインで確認できます：
 
 ```python
-from celestialflow.observer import GraphEndEvent, GraphStartEvent, TaskFailEvent
-from celestialflow.reporter import NullPushSpout, PushInlet
+from celestialflow.observer import GraphEndEvent, GraphStartEvent, MetricsObserver
+from celestialflow.reporter import PushObserver
 
+metrics = MetricsObserver()
+observer = PushObserver(
+    session_id="demo-session",
+    base_url="http://127.0.0.1:5005",
+    metrics_view=metrics,
+)
 
-class PrintSpout(NullPushSpout):
-    """レコード内容を出力するが、HTTP リクエストは送信しない。"""
-
-    def _handle_record(self, record) -> None:
-        print(f"kind={record.kind}, graph={record.graph}, node={record.node}")
-
-
-spout = PrintSpout()
-inlet = PushInlet().bind_spout(spout)
-spout.start()
-
-inlet.on_event(
+observer.on_event(
     GraphStartEvent(
         graph="Demo",
         graph_mode="thread",
@@ -166,35 +199,77 @@ inlet.on_event(
         node_meta={"A": {}},
     )
 )
-inlet.on_event(
-    TaskFailEvent(
-        node="A",
-        task=1,
-        task_repr="1",
-        exception=ValueError("bad value"),
-        task_id=1,
-        error_id=2,
-    )
-)
-inlet.push_snapshot({"A": {"status": 2, "tasks_succeeded": 0}})
-inlet.on_event(GraphEndEvent(graph="Demo", end_time=2.0, elapsed=2.0))
+observer.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
 
-spout.stop()
+queue = observer._spout.get_queue()  # デモ / テスト専用。本番コードでは内部フィールドにアクセスしないこと
+print(type(queue.get()).__name__)    # GraphStartRecord
+print(type(queue.get()).__name__)    # SnapshotRecord
+print(type(queue.get()).__name__)    # GraphEndRecord
+```
+
+### レコードと `NullPushSpout` を直接使う
+
+```python
+from celestialflow.reporter import (
+    GraphStartRecord,
+    NullPushSpout,
+    PushInlet,
+    SnapshotRecord,
+    TaskFailRecord,
+)
+
+
+class PrintSpout(NullPushSpout):
+    """レコード種別を出力するが、HTTP リクエストは送信しない。"""
+
+    def _handle_record(self, record) -> None:
+        print(type(record).__name__)
+
+
+spout = PrintSpout()
+inlet = PushInlet().bind_spout(spout)
+spout.start()
+try:
+    inlet.send(
+        GraphStartRecord(
+            graph="Demo",
+            graph_mode="thread",
+            start_time=0.0,
+            is_dag=True,
+            nodes=["A"],
+            edges={"A": []},
+            source_nodes=["A"],
+            node_meta={"A": {}},
+        )
+    )
+    inlet.send(
+        TaskFailRecord(
+            event_id=2,
+            node="A",
+            task_json=1,
+            error_type="ValueError",
+            error_message="bad value",
+            ts=1.0,
+        )
+    )
+    inlet.send(SnapshotRecord(snapshot={"A": {"status": 2}}))
+finally:
+    spout.stop()
 ```
 
 出力（順序はエンキュー順と一致）：
 
 ```text
-kind=graph_start, graph=Demo, node=
-kind=task_fail, graph=, node=A
-kind=snapshot, graph=, node=
-kind=graph_end, graph=Demo, node=
+GraphStartRecord
+TaskFailRecord
+SnapshotRecord
 ```
 
 ## 注意事項
 
-1. **レコードは不変**：`PushRecord` は `frozen=True, slots=True` のデータクラスであり、構築後は変更できません。送信スレッドは読み取るだけです。
+1. **レコードは不変**：すべてのレコードは `frozen=True, slots=True` のデータクラスであり、構築後は変更できません。送信スレッドは読み取るだけです。
 2. **プッシュ失敗はレコードを失う**：現在リトライキューはありません。単一の失敗はトレースバックを出力して破棄されるだけです。
 3. **セッションは spout が管理**：`PushSpout` は `start()` 時に `requests.Session` を作成し、`stop()` 時に閉じます。呼び出し側はその内部セッションを再利用しないでください。
 4. **レコード順序はキュー順序**：`BaseSpout.stop()` は終了シグナルをキューの末尾に入れるため、`stop()` 呼び出し前にエンキューされたレコードは先に処理し終わります。
-5. **`push_snapshot` はネットワーク IO を行わない**：スナップショットを `PushRecord` に包んでエンキューするだけで、実際の送信は `PushSpout` のバックグラウンドスレッドで行われます。
+5. **`push_snapshot` はネットワーク IO を行わない**：スナップショットを `SnapshotRecord` に包んでエンキューするだけで、実際の送信は `PushSpout` のバックグラウンドスレッドで行われます。
+6. **グラフ終了の順序は固定**：終態スナップショットとオフライン通知は同じ `PushObserver` が連続してエンキューするため、順序は `assembly` の観測者登録順序に依存しません。

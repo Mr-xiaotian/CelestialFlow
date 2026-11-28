@@ -1,6 +1,6 @@
 # src/celestialflow/node/__init__.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
@@ -91,12 +91,14 @@ router = TaskRouter("LengthRouter", route_by_length)
 
 ## Relationship with Other Modules
 
-- **`core_node`**: Defines the base class `BaseTaskNode` and internal scheduler `TaskDispatch`, which serve as the runtime skeleton for all nodes.
+- **`core_node`**: Defines the base class `BaseTaskNode`, the runtime skeleton for all nodes; the internal scheduler `TaskDispatch` lives in `core_dispatch`.
 - **`core_nodes`**: Provides the three public node classes.
+- **`core_dispatch`**: Defines `TaskDispatch`, which consumes a node's task queue serially / via threads / asynchronously according to `execution_mode`.
 - **`runtime`**: Nodes depend on `TaskEnvelope` / `TaskInQueue` / `TaskOutQueue` / `EventClient` / `TerminationSignal` / `CTreeEvent` for queue and event communication.
 - **`observer`**: Nodes broadcast events through `ObserverHub` (the unified entry point is `observers.on_event(event)`); `MetricsObserver` maintains counts based on events.
 - **`persist`**: `LifecycleObserver` / `LogObserver` consume events as observers, persisting task lifecycle and logs (each internally holds `LifecycleInlet` / `LifecycleSpout` and `LogInlet` / `LogSpout`).
-- **`assembly`**: When a single node runs independently, `run_node_resources` assembles `MetricsObserver` / `LifecycleObserver` / `LogObserver` and starts/stops them together.
+- **`assembly`**: When a single node runs independently, `run_local_resources` assembles `MetricsObserver` / `LifecycleObserver` / `LogObserver` and drives the node's `tickers` hub together with the clock.
+- **`ticker`**: Nodes hold a `TickHub` (`add_ticker` / `get_tickers`); when running independently it is driven by the assembly layer's `TickClock`, and when participating in graph scheduling it is collected into the graph-level hub.
 
 ## Notes
 

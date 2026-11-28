@@ -1,199 +1,178 @@
 # src/celestialflow/ticker/core_ticker.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
-`core_ticker.py` は `Ticker` を定義します。時間駆動のタイマーです。独立したデーモンスレッドで `time.monotonic()` を基準に予定発火時刻をアンカリングし、拍ごとに `TickEvent` を構築してルートハンドラ（通常は `TickHub`）へ渡します。
+`core_ticker.py` は `Ticker`（拍ツリーの**タイマーリーフ**）と、モジュールレベルの検証関数 `ensure_tick_period()` を定義します。
+
+`Ticker` 自体は拍を生成せず、スレッドも保持しません。時間は [`core_clock.py`](./core_clock.md) の `TickClock` が生成し、[`core_hub.py`](./core_hub.md) の `TickHub` が層ごとに配信します。`Ticker` が宣言するのは次の 2 点だけです：
+
+1. **何拍ごとに関心を持つか**（`tick_period`）；
+2. **拍を受け取ったときに何をするか**（`on_tick()`）。
 
 ## Ticker
 
 ```python
 class Ticker:
-    def __init__(
-        self,
-        interval: float,
-        handler: TickHandler,
-        *,
-        name: str = "ticker",
-    ) -> None: ...
+    tick_period: int = 1
 
+    def should_tick(self, event: TickEvent) -> bool: ...
+    def set_tick_period(self, tick_period: int) -> None: ...
+    def on_tick(self, event: TickEvent) -> None: ...
     def start(self) -> None: ...
     def stop(self) -> None: ...
-    def is_running(self) -> bool: ...
-    def get_interval(self) -> float: ...
-    def set_interval(self, interval: float) -> None: ...
+    def handle_exception(self, exception: Exception) -> None: ...
 ```
 
-| パラメータ | 説明 |
+| メンバー | 説明 |
 |------|------|
-| `interval` | 基準周期（秒）。正の数でなければならない |
-| `handler` | ルートハンドラ。通常は `TickHub` |
-| `name` | バックグラウンドスレッド名。デフォルトは `"ticker"` |
+| `tick_period` | クラス属性。デフォルト `1`（毎拍トリガー）。`TickHub` が配信前にこれでフィルタするため、実装側で自行カウントする必要はない |
+| `should_tick(event)` | フィルタ式：`(event.seq - 1) % self.tick_period == 0` |
+| `set_tick_period(tick_period)` | 新しい拍数を設定する。次の拍から有効。`1` 未満なら `ConfigurationError` を送出 |
+| `on_tick(event)` | 拍コールバック。デフォルトは空実装。サブクラスは通常これだけをオーバーライドする |
+| `start()` | 本 ticker が保持するリソースを取得して起動する。デフォルトは空実装で、冪等でなければならない |
+| `stop()` | 本 ticker が保持するリソースを解放して閉じる。デフォルトは空実装で、冪等でなければならない |
+| `handle_exception(exception)` | 拍コールバックが例外を送出したときの処理。デフォルトは `traceback.print_exception()` で標準エラーへ出力 |
 
-構築時の検証：
-
-- `interval <= 0` → `ConfigurationError("ticker interval must be positive, got ...")`；
-- `handler.tick_period < 1` → `validate_tick_period()` により `ConfigurationError` を送出。
-
-## ライフサイクル
-
-```mermaid
-stateDiagram-v2
-    [*] --> Created: __init__
-    Created --> Running: start()
-    Running --> Running: start()（スレッドが生存中のため再作成しない）
-    Running --> Stopped: stop()
-    Stopped --> Running: start()
-    Stopped --> [*]
-```
-
-| メソッド | 挙動 |
-|------|------|
-| `start()` | 先に `_before_start()` を呼び出す。バックグラウンドスレッドが存在しないか既に終了している場合、`Condition` の保護下で `_stopped=False` にリセットし、デーモンスレッドを作成して起動する |
-| `stop()` | 一度も起動していない場合（`_thread is None`）は即座に戻る。そうでなければ `_stopped=True` にして `notify_all()` で待機中のスレッドを起床させ、`join(timeout=5.0)` する。スレッドがまだ生存していれば `RuntimeStateError` を送出し、最後に `_thread=None` にして `_after_stop()` を呼び出す |
-| `is_running()` | `_thread is not None and _thread.is_alive()` |
-| `get_interval()` | `Condition` の保護下で現在の基準周期を読み取る |
-| `set_interval(interval)` | 正の数を検証した後、`Condition` の保護下で周期を更新し `notify_all()`。次の拍から有効 |
-
-> `start()` は呼び出すたびに `_before_start()` を実行します。スレッドが既に動作中でも同様です。カスタムサブクラスでこのフックにリソース初期化を置く場合は、冪等性を保証してください。
-
-## スケジューリングアルゴリズム
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Thread as バックグラウンドスレッド _run
-    participant Cond as Condition
-    participant H as ルートハンドラ
-
-    Thread->>Thread: seq = 0<br/>prev_fire = time.monotonic()
-    loop 各拍
-        Thread->>Cond: next_deadline = prev_fire + interval を計算<br/>wait(timeout)
-        Cond-->>Thread: タイムアウト / set_interval / stop で起床
-        alt _stopped
-            Thread-->>Thread: return、スレッド終了
-        end
-        Thread->>Thread: interval を再読み取り<br/>時刻に達していなければ continue
-        Thread->>Thread: fired = monotonic()<br/>scheduled = prev_fire + interval
-        Thread->>Thread: lateness = fired - scheduled<br/>skipped = int(lateness // interval)
-        Thread->>Thread: prev_fire = scheduled + skipped * interval<br/>seq += 1
-        Thread->>H: should_tick(event)?
-        alt ヒット
-            Thread->>H: on_tick(event)
-        else 非ヒット
-            Thread->>Thread: 今回の配信をスキップ
-        end
-    end
-```
-
-### 要点
-
-| 挙動 | 説明 |
-|------|------|
-| **初回の拍は 1 周期遅れる** | `prev_fire` はスレッド起動時に現在の `monotonic()` で初期化されるため、最初の発火は `interval` 秒後になる |
-| **予定時刻のアンカリング** | 各拍の目標時刻は `prev_fire + interval` であり、「前の拍の実際の終了時刻 + interval」ではない |
-| **追い越さない** | 処理時間により `lateness > 0` になった場合、`skipped = int(lateness // interval)` とし、`prev_fire` を `scheduled + skipped × interval` まで直接進め、逃した拍を連続して補発しない |
-| **1 周期未満の遅延** | `skipped=0` となり、`TickEvent.drift` にのみ現れる |
-| **動的な速度調整** | `set_interval()` は待機を起床させる。ループは `_interval` を再読み取りして deadline を再計算し、次の拍から有効になる |
-| **インライン実行** | ルートハンドラは現在のスレッドで同期的に実行される。遅いハンドラは後続の拍を遅延させる |
-
-### 拍スキップの例
+### フィルタ式
 
 ```text
-interval = 1.0
-prev_fire = 0.0
-
-予定 1.0s、実際 1.2s に発火：lateness=0.2、skipped=0
-    prev_fire = 1.0、次の拍は 2.0s を予定
-
-予定 2.0s、実際 4.3s に発火（ハンドラの所要時間 3.1s）：lateness=2.3、skipped=2
-    prev_fire = 2.0 + 2×1.0 = 4.0、次の拍は 5.0s を予定
-    —— 2.0〜4.0 の間の 2 周期は直接スキップされる
+ヒット条件：(seq - 1) % tick_period == 0
 ```
 
-## 例外分離
+| `tick_period` | ヒットする `seq` | 実際の周期（時計の `interval = 1.0`） |
+|:-------------:|:------------:|:--------------------------------:|
+| 1 | 1, 2, 3, 4, 5, 6, … | 1 秒 |
+| 2 | 1, 3, 5, 7, 9, … | 2 秒 |
+| 3 | 1, 4, 7, 10, … | 3 秒 |
+| 5 | 1, 6, 11, 16, … | 5 秒 |
 
-`_dispatch()` の実行順序：
+> 1 拍目は必ずヒットするため、ticker が動作を開始するために余分に 1 周期待つ必要はありません。位相のアンカーは `seq == 1` に固定されています。
 
-1. `handler.should_tick(event)` が `False` を返す → 現在の拍ではハンドラを呼び出さない；
-2. そうでなければ `try: handler.on_tick(event)`；
-3. 例外を捕捉したら `handler.handle_exception(exception)` を呼び出す。
+### 実行時の速度調整
 
-失敗の分離は 2 層です：
+`TickHub` / `TickClock` は配信前に `tick_period` を再読み取りするため、変更は時計を再起動せずに有効になります：
 
-| 層 | 挙動 |
+```python
+ticker.set_tick_period(5)   # 次の拍から有効
+```
+
+フィルタは引き続き `seq` を基準とするため、変更後は位相が `seq == 1` に再固定されます。例えば `tick_period=3` から `5` に変更すると、以降のヒットは `1, 6, 11, …` となり、現在の番号から累加し続けるわけではありません。
+
+> `tick_period` に直接代入することもできますが、その場合は検証が実行されません。`0` を代入すると、`should_tick()` が剰余のゼロ除算により `ZeroDivisionError` を送出します。常に `set_tick_period()` を使用することを推奨します。
+
+### リソースのライフサイクル
+
+`start()` / `stop()` は**リソースフック**であり、拍の起動 / 停止ではありません：
+
+- `TickHub.start()` は起動時に、登録順で子 ticker の `start()` を呼び出す；
+- `TickHub.stop()` は停止時に、登録順の**逆順**で子 ticker の `stop()` を呼び出す；
+- HTTP セッションやファイルハンドルなどのリソースが必要な ticker は、これら 2 つをオーバーライドし、冪等性を保証すべき；
+- `start()` が失敗した場合に半端な初期化状態を残してはならない。`TickHub` は起動済みの ticker をロールバックして例外を再送出する。
+
+### 例外処理の契約
+
+| シナリオ | 挙動 |
 |------|------|
-| 第 1 層 | ハンドラの `on_tick()` が送出した例外は、それ自身の `handle_exception()` に渡される |
-| 第 2 層 | `handle_exception()` がさらに送出した場合、例外は `_dispatch()` から脱出する。ルートハンドラは通常 `TickHub` であり、`Ticker` が捕捉してその hub の `handle_exception()` をコールバックしてフォールバック処理し、拍ループは継続する |
-| スレッド終了 | ルートハンドラが `TickHub` ではなく、その `handle_exception()` も例外を送出した場合、例外はバックグラウンドスレッドを終了させる |
+| `on_tick()` が例外を送出（ticker が hub 内） | 所属する `TickHub` が捕捉し、その ticker の `handle_exception()` を呼び出す |
+| `on_tick()` が例外を送出（ticker が時計のルート） | `TickClock` が捕捉し、その ticker の `handle_exception()` を呼び出す |
+| `handle_exception()` 自身がさらに送出（ticker が hub 内） | 例外は所属する hub の `handle_exception()` に渡ってフォールバック処理 |
+| `handle_exception()` 自身がさらに送出（ticker が時計のルート） | `TickClock` がトレースバックを出力して実行を継続し、時計は終了しない |
+| デフォルト実装 | `traceback.print_exception(exception)`。配信は終了しない |
 
-> `_run()` は `_dispatch()` をさらに `try` で包んでいないため、第 2 層のフォールバックは完全にルートハンドラの `handle_exception()` に依存します。
+例外を出力するのではなく収集したい場合は、`handle_exception()` をオーバーライドします：
+
+```python
+from celestialflow.ticker import Ticker
+
+
+class CollectingTicker(Ticker):
+    def __init__(self) -> None:
+        self.errors: list[Exception] = []
+
+    def handle_exception(self, exception: Exception) -> None:
+        self.errors.append(exception)
+```
+
+## ensure_tick_period
+
+```python
+def ensure_tick_period(tick_period: int) -> None: ...
+```
+
+`tick_period >= 1` を検証し、そうでなければ送出します：
+
+```text
+ConfigurationError: tick_period must be a positive integer, got <value>
+```
+
+呼び出し元：
+
+- `Ticker.set_tick_period()`：書き込み前に検証；
+- `TickHub.add_ticker()`：子 ticker の登録時に検証。
+
+> この関数は本パッケージ内部でのみ使用され、`celestialflow.ticker.__init__` から再エクスポートされていません。カスタムのアセンブリコードでどうしても再利用する場合は `celestialflow.ticker.core_ticker` から直接インポートしてください。
 
 ## 使用例
 
+以下の例はバックグラウンドスレッドを起動せず、`should_tick()` と実行時の速度調整を直接検証します：
+
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class RecordingTicker(Ticker):
+    tick_period = 3
+
     def __init__(self) -> None:
-        self.seqs: list[int] = []
+        self.hits: list[int] = []
 
     def on_tick(self, event: TickEvent) -> None:
-        self.seqs.append(event.seq)
+        self.hits.append(event.seq)
 
 
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
+def make_event(seq: int) -> TickEvent:
+    return TickEvent(seq=seq, fired_at=float(seq - 1), wall_time=0.0)
 
-ticker = Ticker(0.1, hub, name="demo-ticker")
-print(ticker.is_running())  # False
-ticker.start()
-print(ticker.is_running())  # True
 
-time.sleep(0.35)
-ticker.stop()
-print("発火した拍数:", len(handler.seqs))
-print("前後の間隔の例:", handler.seqs[:5])
+ticker = RecordingTicker()
+for seq in range(1, 8):
+    event = make_event(seq)
+    if ticker.should_tick(event):
+        ticker.on_tick(event)
+
+print(ticker.hits)  # [1, 4, 7]
+
+ticker.set_tick_period(2)
+print([seq for seq in range(1, 7) if ticker.should_tick(make_event(seq))])
+# [1, 3, 5]
 ```
 
-動的な速度調整：
+リソースフックをオーバーライドして外部接続を管理する：
 
 ```python
-import time
-
-from celestialflow.ticker import TickEvent, TickHandler, TickHub, Ticker
+from celestialflow.ticker import TickEvent, Ticker
 
 
-class Collector(TickHandler):
+class SessionTicker(Ticker):
     def __init__(self) -> None:
-        self.times: list[float] = []
+        self._session = None
+
+    def start(self) -> None:
+        if self._session is None:
+            self._session = object()  # 実際の接続に置き換える
+
+    def stop(self) -> None:
+        self._session = None
 
     def on_tick(self, event: TickEvent) -> None:
-        self.times.append(event.fired_at)
-
-
-handler = Collector()
-hub = TickHub()
-hub.add_handler(handler)
-
-ticker = Ticker(0.2, hub)
-ticker.start()
-time.sleep(0.25)
-ticker.set_interval(0.1)   # 次の拍から新しい周期を使用
-time.sleep(0.25)
-ticker.stop()
-
-print("基準周期:", ticker.get_interval())
+        if self._session is not None:
+            ...
 ```
 
 ## 注意事項
 
-1. **デーモンスレッド**：`Ticker` のスレッドは `daemon=True` であり、メインプログラムの終了をブロックしません。ただし通常の終了処理では明示的に `stop()` を呼ぶべきです。
-2. **停止タイムアウト**：`join` は最大 `5.0` 秒待機します。ハンドラが長時間ブロックすると、`stop()` は `RuntimeStateError` を送出し、`_after_stop()` も実行しません。再度 `stop()` を呼び出してリトライできます。
-3. **`start()` の重複呼び出しは安全**：スレッドが生存中なら 2 つ目のスレッドは作成されませんが、`_before_start()` は依然として呼び出されます。
-4. **`stop()` 後に同じスレッドオブジェクトは再利用不可**：`stop()` は `_thread` を `None` にするため、再度 `start()` すると新しいスレッドが作成されます。`seq` も `1` から数え直します。
-5. **ハンドラは直列**：並行消費が必要な場合は、`on_tick()` でキューに書き込むだけにして、独立したコンシューマで処理してください。
-6. **`funnel` とは疎結合**：`Ticker` は `BaseSpout` / `BaseInlet` に依存しません。非同期で永続化やプッシュが必要な場合は、ハンドラ内部で対応するオブジェクトを組み合わせてください。
+1. **ticker は時間を生成しない**：頻度とコールバックを宣言するだけです。初回トリガーや拍のスキップなどのスケジューリング動作は `TickClock` が担当します。
+2. **tick_period は拍数であり秒数ではない**：実際の秒数 = `TickClock.interval × tick_period`。
+3. **速度調整は即時有効**：配信経路が毎拍属性を再読み取りするため、時計の再起動は不要です。
+4. **例外は飲み込まない**：デフォルトは出力のみです。レポートや統計が必要な場合は `handle_exception()` をオーバーライドし、そのコールバック自身が再度例外を送出しないよう注意してください。
+5. **基底クラスのコールバックはすべて空実装**：`Ticker` を継承したら通常は `on_tick()` をオーバーライドするだけで十分です。リソースがある場合は `start()` / `stop()` もオーバーライドしてください。

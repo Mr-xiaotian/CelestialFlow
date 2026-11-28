@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/util_types.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 `util_types.py` defines the basic data types, enums, and helper classes used throughout the framework.
 
@@ -86,8 +86,8 @@ CelestialTree event name constants, used for task tracking and visualization.
 | `TASK_INPUT` | `"task.input"` | Task enters the system |
 | `TASK_SUCCESS` | `"task.success"` | Task execution succeeded |
 | `TASK_ERROR` | `"task.error"` | Task execution failed |
+| `TASK_RETRY` | `"task.retry"` | Task retried |
 | `TASK_SKIP` | `"task.skip"` | Task is skipped |
-| `TASK_RETRY_PREFIX` | `"task.retry."` | Retry prefix (concatenated with retry count) |
 | `TERMINATION_INPUT` | `"termination.input"` | Termination signal injected |
 | `TERMINATION_MERGE` | `"termination.merge"` | Termination signals merged |
 
@@ -257,7 +257,8 @@ from celestialflow.runtime.util_types import CTreeEvent
 print(f"Task input event: {CTreeEvent.TASK_INPUT}")  # "task.input"
 print(f"Task success event: {CTreeEvent.TASK_SUCCESS}")  # "task.success"
 print(f"Task error event: {CTreeEvent.TASK_ERROR}")  # "task.error"
-print(f"Retry prefix: {CTreeEvent.TASK_RETRY_PREFIX}")  # "task.retry."
+print(f"Task retry event: {CTreeEvent.TASK_RETRY}")  # "task.retry"
+print(f"Task skip event: {CTreeEvent.TASK_SKIP}")  # "task.skip"
 print(f"Termination input event: {CTreeEvent.TERMINATION_INPUT}")  # "termination.input"
 print(f"Termination merge event: {CTreeEvent.TERMINATION_MERGE}")  # "termination.merge"
 ```

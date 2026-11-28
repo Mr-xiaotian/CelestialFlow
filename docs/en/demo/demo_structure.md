@@ -1,12 +1,12 @@
 # demo/demo_structure.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
 Demonstrates the various predefined graph structures (DAG and cyclic graphs) in `core_structure.py`, showcasing how CelestialFlow builds and runs chain, cross, grid, loop, wheel, complete graph, and other topologies.
 
-> The original `demo_forest` (two independent tree-shaped DAGs) in `demo_structure.py` has been removed; the forest example now resides in `demo_forest()` of [demo_web.py](https://github.com/Mr-xiaotian/CelestialFlow/blob/main/docs/en/demo/demo_web.md).
+> The forest example (two independent tree-shaped DAGs) resides in `demo_forest()` of [demo_web.md](https://github.com/Mr-xiaotian/CelestialFlow/blob/main/docs/en/demo/demo_web.md), not in this file.
 
 ## Demo Structures
 
@@ -31,7 +31,7 @@ flowchart LR
     D --> E["NodeE<br/>square"]
 ```
 
-Linear 5-node chain; data passes sequentially through `NodeA → NodeB → NodeC → NodeD → NodeE`, each node performing a square operation (`square`, with a 1-second sleep). Built with `TaskChain`, started via `chain.run({"NodeA": list(range(20))}, if_put_signal=False)`.
+Linear 5-node chain; data passes sequentially through `NodeA → NodeB → NodeC → NodeD → NodeE`, each node performing a square operation (`square`, with a 1-second sleep). Built with `TaskChain`, started via `chain.run({"NodeA": list(range(20))})`; that call uses the default `if_put_signal=True`, so a termination signal is injected automatically when the run finishes.
 
 #### Cross — `demo_cross`
 
@@ -158,21 +158,21 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A["NodeA<br/>add_one_sleep"] --> B["NodeB<br/>add_one_sleep"]
-    B --> C["NodeC<br/>add_one_sleep"]
+    A["NodeA<br/>sleep_1"] --> B["NodeB<br/>sleep_1"]
+    B --> C["NodeC<br/>sleep_1"]
     C -.->|loopback| A
 ```
 
-3-node closed-loop self-locking structure, built with `TaskLoop`. Tasks continuously cycle through A → B → C → A until externally terminated.
+3-node closed-loop self-locking structure, built with `TaskLoop`. All nodes use `sleep_1` to return the input as-is; once a task enters, it keeps cycling through A → B → C → A until terminated externally.
 
 #### Wheel — `demo_wheel`
 
 ```mermaid
 flowchart TD
-    Core["Core<br/>square"] --> Side1["Side1<br/>add_one_sleep"]
-    Core --> Side2["Side2<br/>add_one_sleep"]
-    Core --> Side3["Side3<br/>add_one_sleep"]
-    Core --> Side4["Side4<br/>add_one_sleep"]
+    Core["Core<br/>sleep_1"] --> Side1["Side1<br/>sleep_1"]
+    Core --> Side2["Side2<br/>sleep_1"]
+    Core --> Side3["Side3<br/>sleep_1"]
+    Core --> Side4["Side4<br/>sleep_1"]
     Side1 -.->|loopback| Core
     Side2 -.->|loopback| Core
     Side3 -.->|loopback| Core
@@ -185,12 +185,12 @@ Wheel topology: center `Core` distributes tasks to 4 ring nodes; after processin
 
 ```mermaid
 flowchart TD
-    N1["Node1<br/>add_5"] <--> N2["Node2<br/>add_10"]
-    N1 <--> N3["Node3<br/>square"]
+    N1["Node1<br/>sleep_1"] <--> N2["Node2<br/>sleep_1"]
+    N1 <--> N3["Node3<br/>sleep_1"]
     N2 <--> N3
 ```
 
-3-node complete graph, all nodes connected pairwise. Built with `TaskComplete`; data flows through the fully connected topology.
+3-node complete graph, all nodes connected pairwise. Built with `TaskComplete`; all nodes use `sleep_1`, and data keeps flowing through the fully connected topology.
 
 #### Multi-Cycle — `demo_multi_cycle`
 
@@ -219,17 +219,17 @@ flowchart TD
 
 ## Key Configuration
 
-- DAG structures: `TaskChain` of `demo_chain` does not explicitly pass `graph_mode`, and its 5 nodes all use `execution_mode="serial"`; the nodes of `demo_cross` / `demo_network` / `demo_star` / `demo_fanin` / `demo_grid` mostly use `execution_mode="thread"`
+- DAG structures: `TaskChain` of `demo_chain` does not explicitly pass `graph_mode` (default `"thread"`), and its 5 nodes all use `execution_mode="serial"`; the nodes of `demo_cross` / `demo_network` / `demo_star` / `demo_fanin` / `demo_grid` mostly use `execution_mode="thread"`
 - `demo_grid`: `TaskGrid` uses the default `graph_mode="thread"` (the source does not explicitly pass `graph_mode`)
-- Cyclic graphs: `demo_loop` / `demo_wheel` / `demo_complete` / `demo_multi_cycle` all explicitly pass `if_put_signal=False` (i.e., no automatic termination signal is injected); `demo_chain` also passes `if_put_signal=False`. It is recommended to prepare manual termination when running cyclic graphs
-- Each demo controls whether CelestialTree is enabled via the comment status of `<graph>.set_ctree(ctree_client)` (commented out by default, i.e., not enabled). Whether it actually takes effect depends on whether environment variables such as `CTREE_HOST`/`CTREE_HTTP_PORT`/`CTREE_GRPC_PORT` and the server are ready
+- Cyclic graphs: `demo_loop` / `demo_wheel` / `demo_complete` / `demo_multi_cycle` all explicitly pass `if_put_signal=False` (i.e., no automatic termination signal is injected); `demo_chain` uses the default `if_put_signal=True`
+- The source does not call `set_ctree()` and does not depend on `celestialtree`; events use the default `LocalEventClient`
 - `demo_network`, `demo_star`, `demo_fanin`, and `demo_wheel` are defined but not called by `__main__`
 
 ## Potential Issues
 
 1. **Long execution time**: `demo_chain` (20 tasks × 5 nodes, `execution_mode="serial"`) and `demo_grid` (4×4 grid, `add_one_sleep` includes a 1-second sleep) both accumulate a lot of sleep; `__main__` runs the six demos in sequence, so the overall duration can reach several minutes.
-2. **Cyclic graphs may not stop automatically**: All four cyclic graph examples explicitly pass `if_put_signal=False` (no automatic termination signal injected). Among them, `demo_wheel`'s `Core` uses `square` (does not throw), so tasks keep looping and rotating; the other examples' tasks grow to `add_one_sleep`'s exception threshold (n>30) before stopping producing new tasks, and likewise will not auto-exit. Prepare **Ctrl+C** for manual termination before running.
-3. **Sleep latency accumulation**: Both `square` and `add_one_sleep` include a 1-second sleep; when there are many tasks, the total duration grows noticeably.
+2. **Cyclic graphs will not stop automatically**: All four cyclic graph examples explicitly pass `if_put_signal=False`. The node functions uniformly use `sleep_1` (returns the input as-is and throws no exceptions), so tasks loop forever; prepare **Ctrl+C** for manual termination before running.
+3. **Sleep latency accumulation**: `square`, `sleep_1`, and `add_one_sleep` all include a 1-second sleep; when there are many tasks, the total duration grows noticeably.
 4. **No assertions**: Only verifies that the framework can start and run; does not check result values.
 
 ## How to Run
@@ -242,57 +242,16 @@ python demo/demo_structure.py
 
 ## Expected Behavior
 
-The following outputs are all expected outputs (mock): the source does not register `PrintObserver` for these structures, so the per-task logs or `Summary` below will not actually be printed to the terminal when run.
+The source does not register any observer and has no `print` statements, so it **will not print per-task logs or a `Summary`**; the terminal will only have the framework's own runtime logs.
 
-### DAG Structures
+- `demo_chain` / `demo_cross` / `demo_grid`: These are DAGs (`if_put_signal` defaults to `True`), so they end automatically once tasks are processed. In `demo_chain`, the 20 tasks pass serially through 5 nodes that each include a 1-second sleep; in `demo_grid`, within `Grid00`'s input `range(10)` the value `0` triggers `add_one_sleep`'s `ValueError`, and the remaining tasks propagate along the grid.
+- `demo_loop`: After startup, tasks loop endlessly between `NodeA → NodeB → NodeC → NodeA`; the process will not exit by itself and requires **Ctrl+C**.
+- Because `__main__` blocks at `demo_loop()`, the later `demo_complete()` and `demo_multi_cycle()` are not executed in the same process; to observe those two structures, call them separately.
+- `demo_complete` / `demo_multi_cycle` likewise use `if_put_signal=False` and will also loop continuously when run on their own.
 
-```text
-=== demo_chain (5-node linear chain) ===
-[NodeA] Input: 2 -> Output: 4
-[NodeB] Input: 4 -> Output: 16
-[NodeC] Input: 16 -> Output: 256
-[NodeD] Input: 256 -> Output: 65536
-[NodeE] Input: 65536 -> Output: 4294967296
-```
-
-```text
-=== demo_grid (4x4 grid) ===
-[Grid00] -> [Grid01] [Grid10]
-[Grid01] -> [Grid02] [Grid11]
-...
---- Summary ---
-Grid00: success=9  fail=1
-Grid33: success=180  fail=0
-```
-
-### Cyclic Graphs
-
-```text
-=== demo_loop (3-node closed loop) ===
-[NodeA] Input: 1 -> Output: 2
-[NodeB] Input: 2 -> Output: 3
-[NodeC] Input: 3 -> Output: 4
-[NodeA] Input: 4 -> Output: 5
-... (loops continuously, will not stop automatically)
-```
-
-```text
-=== demo_complete (3-node complete graph) ===
-[Node1] Input: 5 -> Output: 10
-[Node2] Input: 10 -> Output: 20
-[Node3] Input: 20 -> Output: 400
-... (loops continuously)
-```
-
-> **Important**: The cyclic graph examples (`demo_loop`, `demo_wheel`, `demo_complete`, `demo_multi_cycle`) all explicitly pass `if_put_signal=False`, so no automatic termination signal is injected. When run with the defaults, they may continue looping, so press **Ctrl+C** to manually terminate the process.
-
-> When running multiple structures in sequence, the `Summary` section shows success/failure counts for each node.
-> The `Input -> Output` and `Summary` outputs above are all illustrative; the source does not register `PrintObserver` for these structures, so actual terminal output is subject to the framework logs.
-> The counts for `demo_grid` are mock estimates: `Grid00` inputs `range(10)`, where `0` triggers `add_one_sleep`'s `ValueError` and fails, the remaining tasks propagate down the 4×4 grid, and `Grid33` aggregates 180 tasks.
+> If you need task-level output, you can register `PrintObserver` on a node or graph yourself; this script performs no printing by default.
 
 ## Dependencies
 
 - `celestialflow` (`TaskGraph`, `TaskChain`, `TaskCross`, `TaskGrid`, `TaskLoop`, `TaskWheel`, `TaskComplete`, `TaskExecutor`)
 - `demo_utils`
-- `python-dotenv`
-- `celestialtree` (module-level `import`; the script cannot start if it is missing; each `set_ctree` call is commented out by default, so the server is not required)

@@ -1,6 +1,6 @@
 # demo/demo_graph.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
@@ -89,5 +89,4 @@ Two-stage sequential execution: the 20 tasks from `list(range(1, 21))` are first
 
 - `celestialflow` (`TaskGraph`, `TaskExecutor`)
 - `demo_utils` (`extract_record`, `transform_normalize`, `transform_enrich`, `load_record`, `async_double`, `async_to_str`)
-- `python-dotenv`
-- `celestialtree` (module-level `import`; the script cannot start if it is missing; `graph.set_ctree(...)` is commented out by default, so the server is not required)
+- Python standard library: `asyncio`, `typing`

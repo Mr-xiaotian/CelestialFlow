@@ -1,15 +1,16 @@
 # tests/graph/test_graph.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
-Comprehensively validates the core functionality of `TaskGraph` and its various topology subclasses (`TaskChain`, `TaskCross`, `TaskGrid`), covering synchronous/asynchronous/threaded execution, task and termination signal injection, error propagation, SQLite replay, runtime snapshot counts, topology analysis, the execution mode matrix, source node derivation (including SCC), and cyclic graph behavior.
+Comprehensively validates the core functionality of `TaskGraph` and its various topology subclasses (`TaskChain`, `TaskCross`, `TaskGrid`), covering synchronous/asynchronous/threaded execution, task and termination signal injection, error propagation, SQLite replay, runtime snapshot counts, topology analysis, the execution mode matrix, source node derivation (including SCC), cyclic graph behavior, and the driving of graph-level / node-level tickers, recursive lookup, idempotent injection, and cyclic registration rejection.
 
 ## Core Test Objects
 - `TaskGraph`: General-purpose task graph container
 - `TaskChain`, `TaskCross`, `TaskGrid`: Predefined topology structures
 - `TaskExecutor`: Graph node definition
 - `TaskGraph.inject_tasks` / `inject_terminations`: Entries for injecting tasks and termination signals by node name
+- `TaskGraph.add_ticker` / `get_tickers` / `_inject_tickers`: Registration and lookup of the graph-level beat hub, and the entry for collecting node hubs
 - `run` / `run_async` / `start` / `start_async` / `restore_db`: Graph run entries
 
 ## Test Scope
@@ -28,7 +29,8 @@ Comprehensively validates the core functionality of `TaskGraph` and its various 
 | `TestSourceNodes` | 5 | Linear graph source, fan-in source, diamond graph source, single-source SCC representative, multi-source SCC returns one representative each |
 | `TestCyclicGraph` | 3 | Cyclic graph raises in serial mode, cyclic is_dag detection, same level within cycle + tail level |
 | `TestTaskGraphReporterCapabilities` | 3 | `inject_tasks` / `inject_terminations` injection and unknown-node handling |
-| **Total** | **53** | |
+| `TestGraphTickers` | 4 | Driving graph-level / node-level tickers at runtime, `find` recursive lookup, idempotent `_inject_tickers`, hub cyclic registration rejection |
+| **Total** | **57** | |
 
 > **Note**: The statistics here cover test classes in `test_graph.py`. Dedicated tests for `TaskLoop` and `TaskWheel` are in `test_structure.py`.
 
@@ -119,12 +121,18 @@ Verifies two-node serial, fan-out, fan-in, error propagation, lambda function su
 #### Injection Capabilities (`TestTaskGraphReporterCapabilities`)
 - `test_inject_tasks_injects_valid_nodes_and_raises_for_missing`: `graph.inject_tasks({"s1": [1, 2], "missing": [9]})` first injects tasks for the existing node `s1`, then raises `UnknownNodeError` for the unknown node; the injected tasks remain in the queue and are later consumed by `graph.run({})`, with `s1` succeeding 2 tasks.
 - `test_inject_tasks_with_only_valid_nodes_does_not_raise`: Raises nothing when all target nodes exist; after `run({})`, `s1` succeeds 2 tasks.
-- `test_inject_terminations_injects_valid_nodes_and_raises_for_missing`: `graph.inject_terminations(["s1", "missing"])` first injects a termination signal for `s1` (via the node-side `put_signal()`), then raises `UnknownNodeError` for the unknown node. The case registers an `Observer` subclass that overrides the unified `on_event` entry, matches `TerminationInputEvent` with `match event`, records `event.node`, and finally asserts that only `"s1"` received the termination signal.
+- `test_inject_terminations_injects_valid_nodes_and_raises_for_missing`: `graph.inject_terminations(["s1", "missing"])` first injects a termination signal for `s1` (via the node-side `put_signal()`), then raises `UnknownNodeError` for the unknown node. The case registers an `Observer` subclass that overrides the unified entry `on_event`, matches `TerminationInputEvent` with `match event`, records `event.node`, and finally asserts that only `"s1"` received the termination signal.
+
+#### Ticker Driving (`TestGraphTickers`)
+- `test_graph_and_node_tickers_tick_during_run`: Both the graph-level `add_ticker` and the node-level `add_ticker` receive beats during `graph.run()`; node tasks use `time.sleep(0.1)` to prolong the run so that a clock with a 0.01-second base period fires multiple times, and the test asserts that both `_RecordingTicker.seqs` are non-empty.
+- `test_find_sees_graph_and_node_tickers`: After the run, `graph.get_tickers().find(_RecordingTicker)` returns the graph-level ticker and `node.get_tickers().find(_RecordingTicker)` returns the node-level ticker; `find` checks the current level first and then recurses into nested hubs, so registration at the current level takes precedence.
+- `test_inject_tickers_is_idempotent_across_runs`: After calling `graph._inject_tickers()` twice in a row, the nested `TickHub` in the graph-level hub snapshot contains only the single entry `node.get_tickers()`, verifying that an already-registered node hub is not added again.
+- `test_graph_rejects_ticker_cycle_with_node_hub`: After registering the node hub into the graph-level hub, the reverse `node.add_ticker(graph.get_tickers())` raises `ConfigurationError` because it would form a hub cyclic reference.
 
 ## Important Details
 
 ### Run and Injection Semantics
-The execution order of `run()` / `run_async()` is: `_build_analysis()` → `_inject_observers()` → `inject_tasks(init_tasks_dict)` → `inject_terminations(self._source_names)` when `if_put_signal` is true → `start()` / `start_async()`.
+The execution order of `run()` / `run_async()` is: `_build_analysis()` → `_inject_observers()` → `_inject_tickers()` → `inject_tasks(init_tasks_dict)` → `inject_terminations(self._source_names)` when `if_put_signal` is true → `start()` / `start_async()`. `_inject_tickers()` collects each node's ticker hub into the graph-level hub and is idempotent on repeated calls; the graph-level clock drives the entire beat tree uniformly.
 
 - The signature of `inject_tasks` is `Mapping[str, Iterable[Any]]`, and each value is iterated only once, so `tuple`, generators, and `MappingProxyType` can all be passed directly.
 - Both injection methods follow a "inject as much as possible first, then report errors uniformly" strategy: a single unknown node does not cause tasks or termination signals of the remaining nodes to be dropped, and `UnknownNodeError` is raised at the end (the message lists all unknown nodes).
@@ -136,7 +144,7 @@ The execution order of `run()` / `run_async()` is: `_build_analysis()` → `_inj
 - Calling `get_source_nodes()` in serial graph_mode on a cyclic graph triggers `ConfigurationError` (see `test_cyclic_serial_graph_raises`).
 
 ### Database Replay
-- For replay cases, the module-level helper `_insert_records(sqlite_path, records)` connects and creates tables via `connect_db`, then calls `insert_record(conn, record)` one by one, skipping `sqlite3.IntegrityError` caused by duplicate `event_id`, and finally commits and closes the connection in one go.
+- For replay cases, the module-level helper `_insert_records(sqlite_path, records)` connects and creates tables via `connect_db`, then calls `insert_record(conn, record)` one by one, skipping `sqlite3.IntegrityError` caused by duplicate `input_event_id`, and finally commits and closes the connection in one go.
 - `restore_db(db_path, statuses=None, *, filter_by_error_type=False, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, report=None)`: `statuses` defaults to `["failed", "pending"]`; `filter_by_error_type` is a keyword-only argument that, when enabled, filters `error_type` by each node's `get_retry_error_type_names()`, but `pending` records are always kept; during replay, node names that are not present in the graph are skipped outright.
 
 ### Lambda Support
@@ -145,9 +153,11 @@ Lambda functions can be used as task functions in thread mode (`test_graph_threa
 ### Test Fixtures and Patching
 - `tmp_path`: The 3 DB replay cases create their sqlite files under the pytest temporary directory, so they do not pollute each other.
 - `monkeypatch`: `test_start_raises_exception_group_after_finish` and `test_start_async_raises_exception_group_after_finish` inject a raising function via `monkeypatch.setattr(graph, "_prepare_start", crash_prepare)` and replace `_finish_start` with a lambda returning `[RuntimeError("finish failed")]`; since `_prepare_start` raises first, `start()` / `start_async()` never execute any node, and the case focuses on the exception collection order (`["prepare failed", "finish failed"]`).
+- `monkeypatch` (ticker cases): `_patch_fast_clock(monkeypatch)` replaces the assembly-layer `core_run.TickClock` with a `TickClock` using a fixed 0.01-second period, so that multiple beats can be observed while a long task (`time.sleep`) runs; the tests also do not really wait for the default beat interval.
+- `_RecordingTicker` (defined in this file): A `Ticker` subclass that overrides `on_tick` to append `event.seq` to `seqs`, used to assert whether a ticker has been driven; `TestGraphTickers.test_find_sees_graph_and_node_tickers` also uses this type as the match type for `find`.
 - `metrics_of` (defined in `tests/conftest.py`): Retrieves the metrics observer from the hub via `node.observers.find(MetricsObserver)`; all success/failure/count assertions in this file read through it.
 - Module-level task functions: synchronous `add_one` / `double` / `to_str` / `add_offset_10`, asynchronous `async_add_one` / `async_double` / `async_to_str` / `async_add_offset_10`; the offset versions raise `ValueError` when `x > 30` to manufacture failed tasks, and the `*_10` wrappers satisfy the executor's "single-argument callable" constraint.
-- `_insert_records(sqlite_path, records)`: Reuses `connect_db` / `insert_record` to write directly to the database, skipping `sqlite3.IntegrityError` caused by duplicate `event_id`, and returns the number of records actually written.
+- `_insert_records(sqlite_path, records)`: Reuses `connect_db` / `insert_record` to write directly to the database, skipping `sqlite3.IntegrityError` caused by duplicate `input_event_id`, and returns the number of records actually written.
 
 ## Dependencies
 
@@ -159,7 +169,9 @@ Lambda functions can be used as task functions in thread mode (`test_graph_threa
 | `celestialflow.runtime.util_errors` | `ConfigurationError`, `NodeNotFoundError`, `UnknownNodeError` |
 | `celestialflow.runtime.util_event` | `LocalEventClient` (`set_ctree` case) |
 | `celestialflow.observer` | `Event`, `Observer`, `TerminationInputEvent` (the Reporter injection cases dispatch by event type through the unified `on_event` entry) |
-| Standard library | `sqlite3` (`IntegrityError` deduplication), `types.MappingProxyType` (read-only mapping input case) |
+| `celestialflow.assembly` | `core_run` (the ticker cases patch `core_run.TickClock` to a 0.01-second base period) |
+| `celestialflow.ticker` | `TickClock`, `TickHub`, `TickEvent`, `Ticker` (ticker driving, recursive lookup, and cyclic registration rejection) |
+| Standard library | `sqlite3` (`IntegrityError` deduplication), `types.MappingProxyType` (read-only mapping input case), `time` (the ticker cases use `time.sleep` to prolong the run) |
 | `conftest` | `metrics_of` (retrieves the metric observer from the node hub snapshot for assertions) |
 
 ## How to Run
@@ -179,6 +191,9 @@ uv run pytest tests/graph/test_graph.py::TestTaskGraphSnapshotCounts -v
 
 # Injection capability tests only
 uv run pytest tests/graph/test_graph.py::TestTaskGraphReporterCapabilities -v
+
+# Ticker-related tests only
+uv run pytest tests/graph/test_graph.py::TestGraphTickers -v
 ```
 
 ## Performance Reference
@@ -195,11 +210,14 @@ uv run pytest tests/graph/test_graph.py::TestTaskGraphReporterCapabilities -v
 | `TestSourceNodes` | < 0.1s |
 | `TestCyclicGraph` | < 0.1s |
 | `TestTaskGraphReporterCapabilities` | < 0.1s |
+| `TestGraphTickers` | ~0.2s (two cases use `time.sleep(0.1)` / `time.sleep(0.05)` to prolong the run) |
 
-> The entire file (53 cases) completes in about 1s on the current development machine.
+> The entire file (57 cases) completes in about 1s on the current development machine.
 
 ## Related Files
 
-- `src/celestialflow/graph/core_graph.py`: `TaskGraph` implementation
+- `src/celestialflow/graph/core_graph.py`: `TaskGraph` implementation (including the graph-level ticker hub and `_inject_tickers`)
 - `src/celestialflow/graph/core_structure.py`: Graph structure subclasses
+- `src/celestialflow/ticker/core_hub.py`: `TickHub` registration, `find` recursive lookup, and cyclic reference rejection
+- `src/celestialflow/ticker/core_clock.py`: `TickClock`, which the ticker cases patch to a fast clock at the assembly layer
 - `tests/graph/test_structure.py`: TaskLoop / TaskWheel dedicated tests

@@ -1,6 +1,6 @@
 # tests/ Test Overview
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Description
 
@@ -32,16 +32,16 @@ If this is your first time examining the test suite, we recommend reading in the
 
 | Document | Description |
 |------|------|
-| `assembly/test_run.md` | Resource assembly, observer start/stop, and `db_path` production of `run_graph_resources` / `run_node_resources` |
+| `assembly/test_run.md` | Resource assembly, observer and ticker start/stop order of `run_reporting_resources` / `run_local_resources` |
 | `benchmark/test_benchmark.md` / `test_clone.md` | `benchmark_graph` / `benchmark_executor` benchmark tests and clone utility tests |
 | `funnel/test_inlet.md` / `test_spout.md` | `BaseInlet.send` / `BaseSpout` start/stop and idempotency-related tests |
 | `graph/test_graph.md` etc. | `TaskGraph`, task injection, topological analysis, and structure export tests |
 | `node/test_dispatch.md` etc. | `TaskDispatch` retry/termination merging, `TaskExecutor` / `TaskSplitter` / `TaskRouter` related tests |
-| `observer/test_observer.md` / `test_metrics.md` | `Event` base class, the unified `on_event` entry, `ObserverHub.find`, and metrics observer tests |
+| `observer/test_observer.md` / `test_metrics.md` / `test_hub_lifecycle.md` | `Event` base class, the unified `on_event` entry, `ObserverHub.find`, the metrics observer, and `start` / `stop` lifecycle tests of the observer hub |
 | `persist/test_lifecycle.md` etc. | Tests for lifecycle records (dataclasses), logs, rendering, and sqlite utilities |
 | `reporter/test_inject.md` etc. | Remote injection, pushing, and status snapshot tests |
 | `runtime/test_envelope.md` etc. | Base runtime tests such as queues, envelopes, exceptions, log levels, and types |
-| `ticker/test_ticker.md` etc. | Ticker loop, handler phase, and hub fan-out tests |
+| `ticker/test_ticker.md` etc. | Tests for the `TickClock` time source, `Ticker` period filtering, `TickHub` fan-out/nesting, and start/stop lifecycle |
 
 ## How to Use
 

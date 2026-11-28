@@ -1,6 +1,6 @@
 # src/celestialflow/graph/__init__.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 The Graph module is CelestialFlow's core scheduling system, responsible for managing dependency relationships between task nodes, execution flow, and lifecycle. It provides flexible task graph construction and analysis capabilities.
 
@@ -35,6 +35,7 @@ from celestialflow.graph import (
      - Execute task graphs (`start` / `start_async`, runs in serial/thread/async according to `graph_mode`)
      - Batch-set node execution modes (`set_node_execution_mode`) and shared event client (`set_ctree`)
      - Graph-level observer registration (`add_observer`) and query (`get_observers`)
+     - Graph-level ticker registration (`add_ticker`) and query (`get_tickers`); the runtime graph-level hub collects each node's hub so that they are driven by the same clock
      - Graph analysis (`_build_analysis` lazy rebuild: source node identification, DAG detection, level computation; public entry points are `get_source_nodes()` / `is_dag()` / `get_layers()`)
      - Initial task and persisted task injection (`run` / `run_async` / `restore_db` / `inject_tasks` / `inject_terminations`); the run entry points accept `log_level` and `report` (`ReportConfig`) parameters
 
@@ -72,15 +73,17 @@ from celestialflow.graph import (
 ### External Relationships
 - **With Node Module**: Task graph nodes (`TaskExecutor` / `TaskSplitter` / `TaskRouter`) are provided by `celestialflow.node`; `TaskGraph` is only responsible for assembly, connection, and scheduling
 - **With Runtime Module**: Uses `TaskInQueue`/`TaskOutQueue` as inter-node communication pipes
-- **With Observer Module**: Registers graph-level observers via `add_observer()` to receive events from all nodes in the graph; runtime resources are managed uniformly through `run_graph_resources`
+- **With Observer Module**: Registers graph-level observers via `add_observer()` to receive events from all nodes in the graph
+- **With Ticker Module**: The graph and each node each hold a `TickHub`; `run()` / `run_async()` collect node hubs into the graph-level hub via `_inject_tickers()`, which is then driven uniformly by the assembly layer's `TickClock`
+- **With Assembly Module**: Runtime resources are assembled uniformly by `run_local_resources` (`report=None`) or `run_reporting_resources` (reporting enabled)
 - **With Persistence Module**: Achieves task persistence and recovery (`restore_db`) through the persistence entry points (lifecycle / log)
 
 ## Usage Patterns
 
 1. **Build Task Graph**: Create `TaskExecutor` nodes (use `TaskSplitter` / `TaskRouter` as needed) → `set_nodes()` register → `connect()` establish dependencies
 2. **Choose Structure**: For common patterns, directly use predefined structures like `TaskChain`/`TaskCross`
-3. **Configure**: Inject an event client via `set_ctree()`, register graph-level observers via `add_observer()`
-4. **Execute**: Call `run()` or `run_async()`; you can set the log level via `log_level` (default `"INFO"`), and enable remote reporting via `report=ReportConfig(...)` (default `None` means no reporting)
+3. **Configure**: Inject an event client via `set_ctree()`, register graph-level observers via `add_observer()`, register graph-level tickers via `add_ticker()`
+4. **Execute**: Call `run()` or `run_async()`; you can set the log level via `log_level` (default `"INFO"`), set the ticker base period via `interval` (default 1.0 second), and enable remote reporting via `report=ReportConfig(...)` (default `None` means no reporting)
 
 ## Usage Examples
 

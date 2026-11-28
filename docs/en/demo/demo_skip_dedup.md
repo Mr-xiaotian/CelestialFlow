@@ -1,6 +1,6 @@
 # demo/demo_skip_dedup.py
 
-> 📅 Last Updated: 2026/10/30
+> 📅 Last Updated: 2026/11/26
 
 ## Objective
 
@@ -75,7 +75,7 @@ After running, it prints the per-node counts:
 
 ## Key Implementation
 
-- **`_metrics_of(target)`**: Looks up the `MetricsObserver` from the run object's `ObserverHub` (`target.observers._snapshot()`) and returns it; the graph / node itself no longer holds a `metrics` field. If not found, it raises `RuntimeError`.
+- **`_metrics_of(target)`**: Calls `target.observers.find(MetricsObserver)` to look up the `MetricsObserver` from the observer hub and return it; neither the graph nor the node holds a `metrics` field itself. If not found, it raises `RuntimeError`.
 - **`split_with_duplicates(n)`**: Splits a task into `[{"id": n, "part": "x"}, {"id": n, "part": "y"}, {"id": n + 1, "part": "x"}]`, deliberately producing duplicate `id`s.
 - **`record_part(task)`**: Formats a subtask as `f"#{task['id']}:{task['part']}"`.
 

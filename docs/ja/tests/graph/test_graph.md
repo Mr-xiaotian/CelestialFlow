@@ -1,15 +1,16 @@
 # tests/graph/test_graph.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 役割
-`TaskGraph` およびその各種トポロジサブクラス（`TaskChain`、`TaskCross`、`TaskGrid`）のコア機能を全面的に検証し、同期/非同期/スレッド実行、タスクと終了シグナルの注入、エラー伝播、SQLite リプレイ、ランタイムスナップショットカウント、トポロジ解析、実行モードマトリクス、ソースノード導出（SCC 含む）、循環グラフの動作をカバーします。
+`TaskGraph` およびその各種トポロジサブクラス（`TaskChain`、`TaskCross`、`TaskGrid`）のコア機能を全面的に検証し、同期/非同期/スレッド実行、タスクと終了シグナルの注入、エラー伝播、SQLite リプレイ、ランタイムスナップショットカウント、トポロジ解析、実行モードマトリクス、ソースノード導出（SCC 含む）、循環グラフの動作、およびグラフレベル/ノードレベルの ticker の駆動、再帰検索、冪等な注入と循環登録の拒否をカバーします。
 
 ## コアテスト対象
 - `TaskGraph`: 汎用タスクグラフコンテナ
 - `TaskChain`, `TaskCross`, `TaskGrid`: 事前定義トポロジ構造
 - `TaskExecutor`: グラフノード定義
 - `TaskGraph.inject_tasks` / `inject_terminations`: ノード名でタスクと終了シグナルを注入するエントリ
+- `TaskGraph.add_ticker` / `get_tickers` / `_inject_tickers`: グラフレベル ticker hub の登録・照会と、ノード hub の収納エントリ
 - `run` / `run_async` / `start` / `start_async` / `restore_db`: グラフ実行エントリ
 
 ## テスト範囲
@@ -28,7 +29,8 @@
 | `TestSourceNodes` | 5 | 線形グラフ source、ファンイン source、ダイヤモンドグラフ source、単一ソース SCC 代表点、複数ソース SCC は各1点を返す |
 | `TestCyclicGraph` | 3 | serial モードでの循環グラフ例外送出、循環グラフ `is_dag()` 検出、循環内同層 + 尾の階層 |
 | `TestTaskGraphReporterCapabilities` | 3 | `inject_tasks` / `inject_terminations` で注入し、未知ノードを処理 |
-| **合計** | **53** | |
+| `TestGraphTickers` | 4 | 実行期間中のグラフレベル/ノードレベル ticker の駆動、`find` の再帰検索、`_inject_tickers` の冪等性、hub の循環登録拒否 |
+| **合計** | **57** | |
 
 > **説明**: ここでの統計は `test_graph.py` 内のテストクラスです。`TaskLoop` と `TaskWheel` の専用テストは `test_structure.py` にあります。
 
@@ -121,10 +123,16 @@ graph LR
 - `test_inject_tasks_with_only_valid_nodes_does_not_raise`: すべてのターゲットノードが存在する場合は例外を送出せず、`run({})` 後に `s1` が2つ成功します。
 - `test_inject_terminations_injects_valid_nodes_and_raises_for_missing`: `graph.inject_terminations(["s1", "missing"])` はまず `s1` に終了シグナルを注入し（ノード側の `put_signal()`）、次に未知ノードに対して `UnknownNodeError` を送出します。ケースでは `Observer` サブクラスを登録し、統一エントリ `on_event` をオーバーライドして `match event` で `TerminationInputEvent` をマッチし `event.node` を記録し、最終的に `"s1"` だけが終了シグナルを受け取ったことをアサートします。
 
+#### tick 駆動 (`TestGraphTickers`)
+- `test_graph_and_node_tickers_tick_during_run`: グラフレベルの `add_ticker` とノードレベルの `add_ticker` は `graph.run()` 中にいずれも tick を受け取ります。ノードタスクは `time.sleep(0.1)` で実行時間を引き延ばし、0.01 秒基準周期のクロックが複数回発火できるようにし、2 つの `_RecordingTicker.seqs` がいずれも空でないことをアサートします。
+- `test_find_sees_graph_and_node_tickers`: 実行後、`graph.get_tickers().find(_RecordingTicker)` はグラフレベルの ticker を返し、`node.get_tickers().find(_RecordingTicker)` はノードレベルの ticker を返します。`find` はまず自層を検索してからネストした hub へ再帰的に入るため、自層の登録が優先されます。
+- `test_inject_tickers_is_idempotent_across_runs`: `graph._inject_tickers()` を連続して 2 回呼び出した後、グラフレベル hub のスナップショット内のネストした `TickHub` は `node.get_tickers()` の 1 項目のみを含み、登録済みのノード hub が重複して追加されないことを検証します。
+- `test_graph_rejects_ticker_cycle_with_node_hub`: まずノード hub をグラフレベル hub に登録し、その後逆向きに `node.add_ticker(graph.get_tickers())` を呼ぶと、hub の循環参照が形成されるため `ConfigurationError` を送出します。
+
 ## 重要な詳細
 
 ### 実行と注入のセマンティクス
-`run()` / `run_async()` の実行順序は次の通りです：`_build_analysis()` → `_inject_observers()` → `inject_tasks(init_tasks_dict)` → `if_put_signal` が真なら `inject_terminations(self._source_names)` → `start()` / `start_async()`。
+`run()` / `run_async()` の実行順序は次の通りです：`_build_analysis()` → `_inject_observers()` → `_inject_tickers()` → `inject_tasks(init_tasks_dict)` → `if_put_signal` が真なら `inject_terminations(self._source_names)` → `start()` / `start_async()`。`_inject_tickers()` は各ノードの ticker hub をグラフレベル hub に収納し、重複呼び出しは冪等です。グラフレベルのクロックが tick ツリー全体を統一的に駆動します。
 
 - `inject_tasks` のシグネチャは `Mapping[str, Iterable[Any]]` であり、各値は1回だけ走査されるため、`tuple`、ジェネレータ、`MappingProxyType` をそのまま渡せます。
 - 2つの注入メソッドはどちらも「まず可能な限り注入し、最後に一括でエラー報告する」戦略を採用します：単一の未知ノードが他のノードのタスクや終了シグナルの破棄を引き起こすことはなく、最後に `UnknownNodeError` を一括送出します（メッセージにはすべての未知ノードが列挙されます）。
@@ -136,7 +144,7 @@ graph LR
 - serial graph_mode 時に循環グラフで `get_source_nodes()` を呼ぶと `ConfigurationError` がトリガーされます（`test_cyclic_serial_graph_raises` 参照）。
 
 ### データベースリプレイ
-- リプレイケースのモジュールレベル補助関数 `_insert_records(sqlite_path, records)` は `connect_db` で接続とテーブル作成を行い、次に `insert_record(conn, record)` を 1 件ずつ呼び出して書き込み、`event_id` の重複による `sqlite3.IntegrityError` が発生した場合はスキップし、最後にまとめて `commit` して接続を閉じます。
+- リプレイケースのモジュールレベル補助関数 `_insert_records(sqlite_path, records)` は `connect_db` で接続とテーブル作成を行い、次に `insert_record(conn, record)` を 1 件ずつ呼び出して書き込み、`input_event_id` の重複による `sqlite3.IntegrityError` が発生した場合はスキップし、最後にまとめて `commit` して接続を閉じます。
 - `restore_db(db_path, statuses=None, *, filter_by_error_type=False, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, report=None)`：`statuses` のデフォルトは `["failed", "pending"]`；`filter_by_error_type` はキーワード引数で、有効にすると各ノードの `get_retry_error_type_names()` に基づいて `error_type` をフィルタリングしますが、`pending` レコードは常に保持されます。リプレイ時、データベース内に存在するがグラフに存在しないノード名は直接スキップされます。
 
 ### Lambda サポート
@@ -145,9 +153,11 @@ graph LR
 ### テスト装置と patch
 - `tmp_path`：3 つの DB リプレイケースは sqlite ファイルを pytest の一時ディレクトリに作成し、互いに汚染しません。
 - `monkeypatch`：`test_start_raises_exception_group_after_finish` と `test_start_async_raises_exception_group_after_finish` は `monkeypatch.setattr(graph, "_prepare_start", crash_prepare)` で例外を送出する関数を注入し、さらに `_finish_start` を `[RuntimeError("finish failed")]` を返す lambda に置き換えます。`_prepare_start` が先に例外を送出するため、`start()` / `start_async()` はどのノードも実行せず、ケースは例外収集の順序（`["prepare failed", "finish failed"]`）に専念します。
+- `monkeypatch`（tick ケース）：`_patch_fast_clock(monkeypatch)` はアセンブリ層の `core_run.TickClock` を固定 0.01 秒周期の `TickClock` に置き換え、長時間タスク（`time.sleep`）の実行中に複数回の tick を観測できるようにします。同時にテストがデフォルトの tick 間隔を実際に待つことはありません。
+- `_RecordingTicker`（本ファイルで定義）：`Ticker` サブクラスで、`on_tick` をオーバーライドして `event.seq` を `seqs` に追加し、ticker が駆動されたかをアサートするために使用します。`TestGraphTickers.test_find_sees_graph_and_node_tickers` もこの型を `find` のマッチ型として使用します。
 - `metrics_of`（`tests/conftest.py` で定義）：`node.observers.find(MetricsObserver)` で hub から指標オブザーバーを取り戻します。本ファイルのすべての成功/失敗/カウントのアサーションはこれを介して読み取ります。
 - モジュールレベルのタスク関数：同期 `add_one` / `double` / `to_str` / `add_offset_10`、非同期 `async_add_one` / `async_double` / `async_to_str` / `async_add_offset_10`。オフセット付きのバージョンは `x > 30` のときに `ValueError` を送出し、失敗タスクを生成するために使われます。`*_10` ラッパーは実行器の「単一引数の呼び出し可能オブジェクト」制約を満たします。
-- `_insert_records(sqlite_path, records)`：`connect_db` / `insert_record` を再利用して直接データベースへ書き込み、`event_id` の重複で `sqlite3.IntegrityError` が発生した場合はスキップし、実際に書き込んだ件数を返します。
+- `_insert_records(sqlite_path, records)`：`connect_db` / `insert_record` を再利用して直接データベースへ書き込み、`input_event_id` の重複で `sqlite3.IntegrityError` が発生した場合はスキップし、実際に書き込んだ件数を返します。
 
 ## 依存関係
 
@@ -159,7 +169,9 @@ graph LR
 | `celestialflow.runtime.util_errors` | `ConfigurationError`, `NodeNotFoundError`, `UnknownNodeError` |
 | `celestialflow.runtime.util_event` | `LocalEventClient`（`set_ctree` ケース） |
 | `celestialflow.observer` | `Event`、`Observer`、`TerminationInputEvent`（Reporter 注入ケースは `on_event` 統一エントリでイベント型ごとにディスパッチ） |
-| 標準ライブラリ | `sqlite3`（`IntegrityError` による重複排除）、`types.MappingProxyType`（読み取り専用マッピング入力ケース） |
+| `celestialflow.assembly` | `core_run`（tick ケースで `core_run.TickClock` を 0.01 秒基準周期に patch） |
+| `celestialflow.ticker` | `TickClock`、`TickHub`、`TickEvent`、`Ticker`（tick 駆動、再帰検索、循環登録拒否） |
+| 標準ライブラリ | `sqlite3`（`IntegrityError` による重複排除）、`types.MappingProxyType`（読み取り専用マッピング入力ケース）、`time`（tick ケースで `time.sleep` により実行時間を延長） |
 | `conftest` | `metrics_of`（ノード hub の観測者スナップショットから `MetricsObserver` を取り戻しアサーションに使用） |
 
 ## 実行方法
@@ -179,6 +191,9 @@ uv run pytest tests/graph/test_graph.py::TestTaskGraphSnapshotCounts -v
 
 # 注入能力テストのみ
 uv run pytest tests/graph/test_graph.py::TestTaskGraphReporterCapabilities -v
+
+# tick 関連テストのみ
+uv run pytest tests/graph/test_graph.py::TestGraphTickers -v
 ```
 
 ## パフォーマンス参考
@@ -195,11 +210,14 @@ uv run pytest tests/graph/test_graph.py::TestTaskGraphReporterCapabilities -v
 | `TestSourceNodes` | < 0.1s |
 | `TestCyclicGraph` | < 0.1s |
 | `TestTaskGraphReporterCapabilities` | < 0.1s |
+| `TestGraphTickers` | ~0.2s（2 つのケースが `time.sleep(0.1)` / `time.sleep(0.05)` で実行時間を延長） |
 
-> ファイル全体（53 ケース）は現在の開発機で約 1s 以内に完了します。
+> ファイル全体（57 ケース）は現在の開発機で約 1s 以内に完了します。
 
 ## 関連ファイル
 
-- `src/celestialflow/graph/core_graph.py`: `TaskGraph` 実装
+- `src/celestialflow/graph/core_graph.py`: `TaskGraph` 実装（グラフレベル ticker hub と `_inject_tickers` を含む）
 - `src/celestialflow/graph/core_structure.py`: グラフ構造サブクラス
+- `src/celestialflow/ticker/core_hub.py`: `TickHub` の登録、`find` の再帰検索と循環参照の拒否
+- `src/celestialflow/ticker/core_clock.py`: `TickClock`、tick ケースではアセンブリ層でこれを高速クロックに patch
 - `tests/graph/test_structure.py`: TaskLoop / TaskWheel 専用テスト

@@ -1,10 +1,15 @@
 # src/celestialflow/persist/core_lifecycle.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
-`persist/core_lifecycle.py` is responsible for task Lifecycle persistence: it records the state transitions of a task throughout its lifecycle (pending → success / failed / skipped, as well as retry count updates), and writes the data into SQLite database files under the `lifecycles/` directory.
+`persist/core_lifecycle.py` is responsible for task Lifecycle persistence: it records the state transitions of a task throughout its lifecycle (pending → success / failed / skipped, as well as retry count updates), and also writes each lifecycle event itself and its parent-edge lineage into the event ledger, finally persisting into SQLite database files under the `lifecycles/` directory.
 
-The core components are the record types `InsertRecord` / `PromoteSuccessRecord` / `PromoteFailedRecord` / `UpdateRetryRecord` / `PromoteSkippedRecord`, the listener `LifecycleSpout`, the inlet `LifecycleInlet`, and the observer facade `LifecycleObserver`.
+The core components are the record types `InsertRecord` / `PromoteSuccessRecord` / `PromoteFailedRecord` / `UpdateRetryRecord` / `PromoteSkippedRecord` / `InsertTerminationInputRecord` / `InsertTerminationMergeRecord`, the listener `LifecycleSpout`, the inlet `LifecycleInlet`, and the observer facade `LifecycleObserver`.
+
+The database holds two kinds of data:
+
+- **State snapshots** (the `status` table): identifies a task by `input_event_id`, storing its current `status`, result / error information, and retry count, with `current_event_id` pointing to the latest event corresponding to that state;
+- **Event ledger** (the `events` + `event_parents` tables): immutably records all lifecycle events and the parent-child relationships (lineage) between events.
 
 ## Architecture Design
 
@@ -18,73 +23,104 @@ flowchart LR
     end
     Inlet -->|send record| Queue[queue.Queue]
     Queue -->|background thread polling| Spout[LifecycleSpout._handle_record]
-    Spout -->|write SQLite by record type| DB[lifecycles/**/*.sqlite3]
+    Spout -->|event ledger| Events[(events / event_parents)]
+    Spout -->|state snapshot| Status[(status)]
+    Events --- DB[lifecycles/**/*.sqlite3]
+    Status --- DB
 ```
 
 The system uses a **Producer-Consumer** pattern:
 
 1. **LifecycleObserver (observer + translator)**: inherits `Observer`, translates observed events into the corresponding record dataclasses in `on_event()` and puts them into a thread-safe queue via `LifecycleInlet.send()`; it is also responsible for the spout's `start()` / `stop()` and exposes `db_path`.
 2. **LifecycleInlet (record inlet)**: inherits only `BaseInlet`, provides a typed `send(record)`, and does not consume events directly or operate on the database.
-3. **LifecycleSpout (consumer)**: inherits `BaseSpout`, runs in an independent background thread, and executes the corresponding SQLite write operation according to the concrete record type.
+3. **LifecycleSpout (consumer)**: inherits `BaseSpout`, runs in an independent background thread, and writes the event ledger and advances the `status` state snapshot according to the concrete record type.
 
 ## Record Types
 
-All records are read-only `dataclass`es with `frozen=True, slots=True`, and can be dispatched by type using `match`.
+All records are read-only `dataclass`es with `frozen=True, slots=True`, and can be dispatched by type using `match`. The `node` in a record is used to fill the node column of the event ledger and status rows.
 
 ### InsertRecord
 
-The pending record written when a new task enters a node.
+The pending state written when a new task enters a node, which also adds a `task.input` event to the event ledger.
 
 | Field | Type | Description |
 |------|------|------|
-| `event_id` | `int` | Task input event ID (`TaskInputEvent.input_id`) |
+| `input_event_id` | `int` | Task input event ID (`TaskInputEvent.input_id`) |
 | `ts` | `float` | Record timestamp |
 | `node` | `str` | Node name |
 | `task` | `Any` | The JSON-friendly payload of the task (already processed by `to_persisted_payload`) |
+| `parent_ids` | `tuple[int, ...]` | Parent event IDs, default `()`; when delivered upstream, the result event ID that produced the task |
 
 ### PromoteSuccessRecord
 
-Promotes a pending record to success and writes the task result.
+Promotes the pending state to success, writes the task result, and also adds a `task.success` event to the event ledger.
 
 | Field | Type | Description |
 |------|------|------|
-| `event_id` | `int` | Task input event ID (`TaskSuccessEvent.task_id`) |
+| `input_event_id` | `int` | Task input event ID (`TaskSuccessEvent.task_id`) |
+| `success_id` | `int` | Success event ID (`TaskSuccessEvent.success_id`) |
 | `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
 | `result` | `Any` | The JSON-friendly payload of the task result |
 
 ### PromoteFailedRecord
 
-Promotes a pending record to failed.
+Promotes the pending state to failed and adds a `task.error` event.
 
 | Field | Type | Description |
 |------|------|------|
-| `event_id` | `int` | Task input event ID (`TaskFailEvent.task_id`) |
+| `input_event_id` | `int` | Task input event ID (`TaskFailEvent.task_id`) |
 | `error_id` | `int` | Final failure event ID (`TaskFailEvent.error_id`) |
 | `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
 | `error_type` | `str` | Exception type name (`type(exception).__name__`) |
 | `error_message` | `str` | Exception message (`str(exception)`) |
 
 ### UpdateRetryRecord
 
-Updates a pending record's retry count and latest failure information.
+Updates the pending state's retry count and latest failure information, and adds a `task.retry` event.
 
 | Field | Type | Description |
 |------|------|------|
-| `event_id` | `int` | Task input event ID (`TaskRetryEvent.task_id`) |
+| `input_event_id` | `int` | Task input event ID (`TaskRetryEvent.task_id`) |
+| `retry_id` | `int` | Retry event ID (`TaskRetryEvent.retry_id`) |
 | `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
 | `retry_times` | `int` | Number of retries so far (`TaskRetryEvent.retry_times`) |
 | `error_type` | `str` | Latest exception type name |
 | `error_message` | `str` | Latest exception message |
 
 ### PromoteSkippedRecord
 
-Promotes a pending record to skipped.
+Promotes the pending state to skipped and adds a `task.skip` event.
 
 | Field | Type | Description |
 |------|------|------|
-| `event_id` | `int` | Task input event ID (`TaskSkipEvent.task_id`) |
+| `input_event_id` | `int` | Task input event ID (`TaskSkipEvent.task_id`) |
 | `skip_id` | `int` | Skip event ID (`TaskSkipEvent.skip_id`) |
 | `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
+
+### InsertTerminationInputRecord
+
+Writes only a `termination.input` event and produces no state snapshot.
+
+| Field | Type | Description |
+|------|------|------|
+| `termination_id` | `int` | Termination-signal event ID (`TerminationInputEvent.termination_id`) |
+| `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
+
+### InsertTerminationMergeRecord
+
+Writes a `termination.merge` event and all of its parent edges.
+
+| Field | Type | Description |
+|------|------|------|
+| `termination_id` | `int` | Merged termination-signal event ID (`TerminationMergeEvent.termination_id`) |
+| `ts` | `float` | Record timestamp |
+| `node` | `str` | Node name |
+| `parent_ids` | `tuple[int, ...]` | Termination-signal event IDs participating in the merge |
 
 ### LifecycleRecord
 
@@ -95,6 +131,8 @@ type LifecycleRecord = (
     | PromoteFailedRecord
     | UpdateRetryRecord
     | PromoteSkippedRecord
+    | InsertTerminationInputRecord
+    | InsertTerminationMergeRecord
 )
 ```
 
@@ -131,22 +169,33 @@ lifecycle_spout.stop()
 
 ### _handle_record Record Types
 
-`LifecycleSpout._handle_record(record: LifecycleRecord)` executes different operations based on the record type:
+`LifecycleSpout._handle_record(record: LifecycleRecord)` first writes the event ledger for each record, then advances the state snapshot as needed:
 
-| Record | Underlying Call | Description |
-|------|---------|------|
-| `InsertRecord` | `insert_record` | A new task enters a node; writes a `pending` record (`task_json` is the payload) |
-| `PromoteSuccessRecord` | `promote_record_to_success_by_event_id` | Promotes the pending record to `success`; writes the result JSON and clears the error fields |
-| `PromoteFailedRecord` | `promote_record_to_failed_by_event_id` | Promotes the pending record to `failed`; switches to `error_id` and writes the error type and message |
-| `UpdateRetryRecord` | `update_retry_by_event_id` | Keeps the pending state, only updates `retry_times` and the error type / message of the most recent failure |
-| `PromoteSkippedRecord` | `promote_record_to_skipped_by_event_id` | Promotes the pending record to `skipped`; switches to `skip_id` and clears the error fields |
-
-Records of other types do not hit any branch, `changed` stays `False`, and therefore no write occurs.
+| Record | Event Ledger | State Snapshot |
+|------|---------|---------|
+| `InsertRecord` | `insert_event` writes `task.input`; `insert_event_parents` writes the `parent_ids` parent edges | `insert_record` writes `pending`, `current_event_id = input_event_id` |
+| `PromoteSuccessRecord` | `insert_event` writes `task.success`; parent edges point to `input_event_id` | `promote_record_to_success_by_input_event_id`: `status='success'`, writes the result, `current_event_id = success_id`, clears the error fields |
+| `PromoteFailedRecord` | `insert_event` writes `task.error`; parent edges point to `input_event_id` | `promote_record_to_failed_by_input_event_id`: `status='failed'`, writes the error information, `current_event_id = error_id` |
+| `UpdateRetryRecord` | `insert_event` writes `task.retry`; parent edges point to `input_event_id` | `update_retry_by_input_event_id`: keeps `pending`, updates `retry_times` and the latest error, `current_event_id = retry_id` |
+| `PromoteSkippedRecord` | `insert_event` writes `task.skip`; parent edges point to `input_event_id` | `promote_record_to_skipped_by_input_event_id`: `status='skipped'`, `current_event_id = skip_id`, clears the error fields |
+| `InsertTerminationInputRecord` | `insert_event` writes `termination.input` | none |
+| `InsertTerminationMergeRecord` | `insert_event` writes `termination.merge`; `insert_event_parents` writes all `parent_ids` parent edges | none |
 
 Write semantics:
 
 - If the connection is not initialized (`_conn is None`), raise `InitializationError`;
-- Each underlying write function returns a `bool` indicating "whether the record was actually changed"; `commit()` is called only when `changed` is `True`.
+- The event type strings come from `runtime.util_types.CTreeEvent` (`task.input` / `task.success` / `task.error` / `task.retry` / `task.skip` / `termination.input` / `termination.merge`);
+- `insert_event_parents` writes edges only for **existing** parent events; missing parent events are skipped. Therefore parent events must be written before child events (the processing order of a single task naturally satisfies this);
+- Each underlying write function returns a `bool` indicating "whether the record was actually changed"; `changed` accumulates via logical OR, and `commit()` is called only when `changed` is `True`.
+
+### Status Key and Event Pointer
+
+The `status` table stores two event IDs at the same time:
+
+- `input_event_id`: the stable identity of the task, equal to `TaskInputEvent.input_id`; all promote / retry updates use it as the `WHERE` condition, and it has a unique index;
+- `current_event_id`: the latest event ID corresponding to the current state, advancing with success / failed / skipped / retry, and likewise has a unique index.
+
+Therefore the same task state no longer rewrites `input_event_id` on update, and the full event evolution is preserved in `events` / `event_parents`, traceable via `load_event_record` / `load_event_parent_ids`.
 
 ### File Path
 
@@ -196,16 +245,18 @@ class LifecycleObserver(Observer):
 
 | Event | Generated Record | Field Sources |
 |------|-----------|---------|
-| `TaskInputEvent` | `InsertRecord` | `event_id=event.input_id`, `node=event.node`, `task=to_persisted_payload(event.task)` |
-| `TaskSuccessEvent` | `PromoteSuccessRecord` | `event_id=event.task_id`, `result=to_persisted_payload(event.result)` |
-| `TaskFailEvent` | `PromoteFailedRecord` | `event_id=event.task_id`, `error_id=event.error_id`, `error_type=type(event.exception).__name__`, `error_message=str(event.exception)` |
-| `TaskSkipEvent` | `PromoteSkippedRecord` | `event_id=event.task_id`, `skip_id=event.skip_id` |
-| `TaskRetryEvent` | `UpdateRetryRecord` | `event_id=event.task_id`, `retry_times=event.retry_times`, latest error type / message |
+| `TaskInputEvent` | `InsertRecord` | `input_event_id=event.input_id`, `node=event.node`, `task=to_persisted_payload(event.task)`, `parent_ids=event.parent_ids` |
+| `TaskSuccessEvent` | `PromoteSuccessRecord` | `input_event_id=event.task_id`, `success_id=event.success_id`, `node=event.node`, `result=to_persisted_payload(event.result)` |
+| `TaskFailEvent` | `PromoteFailedRecord` | `input_event_id=event.task_id`, `error_id=event.error_id`, `node=event.node`, `error_type=type(event.exception).__name__`, `error_message=str(event.exception)` |
+| `TaskSkipEvent` | `PromoteSkippedRecord` | `input_event_id=event.task_id`, `skip_id=event.skip_id`, `node=event.node` |
+| `TaskRetryEvent` | `UpdateRetryRecord` | `input_event_id=event.task_id`, `retry_id=event.retry_id`, `node=event.node`, `retry_times=event.retry_times`, latest error type / message |
+| `TerminationInputEvent` | `InsertTerminationInputRecord` | `termination_id=event.termination_id`, `node=event.node` |
+| `TerminationMergeEvent` | `InsertTerminationMergeRecord` | `termination_id=event.termination_id`, `node=event.node`, `parent_ids=tuple(event.parent_ids)` |
 
 Notes:
 
 - The `ts` of every record is `datetime.now().timestamp()` at record construction time;
-- Only `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskSkipEvent` / `TaskRetryEvent` produce records; node / graph / termination-signal events are ignored;
+- Task events (`TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskSkipEvent` / `TaskRetryEvent`) write both the event ledger and maintain the state snapshot; termination-signal events only write the event ledger and produce no state row; node / graph events are ignored;
 - Retry records keep the `pending` state and are ultimately promoted by success / failure / skip records;
 - `LifecycleObserver` only writes to the queue and does not operate on the database directly; all I/O is performed in the background thread of `LifecycleSpout`.
 
@@ -241,7 +292,7 @@ finally:
 print(observer.db_path)  # ./lifecycles/2026-11-13/flow_lifecycle(...).sqlite3
 ```
 
-In actual usage, `LifecycleObserver` is registered into the hub and started/stopped uniformly by `run_graph_resources` / `run_node_resources` in `assembly/core_run.py`, and produces `db_path` when the context is entered.
+In actual usage, `LifecycleObserver` is registered into the hub by `run_local_resources` / `run_reporting_resources` in `assembly/core_run.py`, and started/stopped uniformly along with the hub's `start()` / `stop()`; the context itself yields `None`, so the database path must be obtained via `observers.find(LifecycleObserver).db_path`.
 
 ### Delivering Records Manually
 
@@ -252,17 +303,26 @@ spout = LifecycleSpout()
 spout.start()
 inlet = LifecycleInlet().bind_spout(spout)
 
-inlet.send(InsertRecord(event_id=1, ts=0.0, node="StageA", task={"x": 1}))
+inlet.send(InsertRecord(input_event_id=1, ts=0.0, node="StageA", task={"x": 1}))
 
 spout.stop()
 ```
 
-To read persisted records, use the read functions of `util_sqlite`: `load_tasks_grouped_by_node` (read records of the given statuses grouped by node), `load_task_error_records` (read the `(task, (error_type, error_message))` pairs of a node), and `load_task_result_records` (read the `(task, result)` pairs of a node).
+To read persisted records, use the read functions of `util_sqlite`: `load_tasks_grouped_by_node` (read records of the given statuses grouped by node), `load_task_error_records` (read the `(task, (error_type, error_message))` pairs of a node), and `load_task_result_records` (read the `(task, result)` pairs of a node). To trace event lineage, use `load_event_record` (read a single event) and `load_event_parent_ids` (read the parent event IDs of an event).
+
+```python
+from celestialflow.persist.util_sqlite import load_event_parent_ids, load_event_record
+
+event = load_event_record("lifecycles/2026-11-26/flow_lifecycle(10-00-00-123).sqlite3", 2)
+parents = load_event_parent_ids("lifecycles/2026-11-26/flow_lifecycle(10-00-00-123).sqlite3", 2)
+print(event, parents)
+```
 
 ## Notes
 
 1. **SQLite storage**: uses WAL mode + `check_same_thread=False`, supporting cross-thread read/write (see `util_sqlite.connect_db`).
-2. **Commit on demand**: `commit()` only happens after the underlying write operation actually modifies a record; `_after_stop()` performs one more fallback commit.
-3. **Inlet only writes the queue**: `LifecycleInlet` does not directly operate on the database, nor does it consume events; all I/O is performed in the background thread of `LifecycleSpout`.
-4. **Observer and inlet are now split**: in historical versions `LifecycleInlet` was also an `Observer` and overrode `on_task_*`; now event consumption is uniformly done by `LifecycleObserver.on_event()`, and `LifecycleInlet` only keeps `send(record)`.
-5. **Cross-package imports**: `Event` / `Observer` / the various `*Event` classes are imported uniformly through the package-level `from ..observer import (...)` statement, following the cross-package import rule for `core_*`.
+2. **State snapshot + event ledger**: `status` uses `input_event_id` as the stable identity and `current_event_id` to point to the latest event; `events` / `event_parents` immutably record events and lineage, and the two are written together in `_handle_record`.
+3. **Commit on demand**: `commit()` only happens after the underlying write operation actually modifies a record; `_after_stop()` performs one more fallback commit.
+4. **Inlet only writes the queue**: `LifecycleInlet` does not directly operate on the database, nor does it consume events; all I/O is performed in the background thread of `LifecycleSpout`.
+5. **Observer and inlet are now split**: event consumption is uniformly done by `LifecycleObserver.on_event()`, and `LifecycleInlet` only keeps `send(record)`.
+6. **Cross-package imports**: `Event` / `Observer` / the various `*Event` classes are imported uniformly through the package-level `from ..observer import (...)` statement, following the cross-package import rule for `core_*`.

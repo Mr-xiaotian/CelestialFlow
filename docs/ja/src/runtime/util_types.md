@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/util_types.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 `util_types.py` はフレームワークで使用される基本データ型、列挙型、補助クラスを定義します。
 
@@ -86,8 +86,8 @@ CelestialTree イベント名定数。タスクトレーシングと可視化に
 | `TASK_INPUT` | `"task.input"` | タスクがシステムに入力 |
 | `TASK_SUCCESS` | `"task.success"` | タスク実行成功 |
 | `TASK_ERROR` | `"task.error"` | タスク実行失敗 |
+| `TASK_RETRY` | `"task.retry"` | タスクのリトライ |
 | `TASK_SKIP` | `"task.skip"` | タスクがスキップされる |
-| `TASK_RETRY_PREFIX` | `"task.retry."` | リトライプレフィックス（リトライ回数を連結） |
 | `TERMINATION_INPUT` | `"termination.input"` | 終了シグナル注入 |
 | `TERMINATION_MERGE` | `"termination.merge"` | 終了シグナルマージ |
 
@@ -257,7 +257,8 @@ from celestialflow.runtime.util_types import CTreeEvent
 print(f"タスク入力イベント: {CTreeEvent.TASK_INPUT}")  # "task.input"
 print(f"タスク成功イベント: {CTreeEvent.TASK_SUCCESS}")  # "task.success"
 print(f"タスク失敗イベント: {CTreeEvent.TASK_ERROR}")  # "task.error"
-print(f"リトライプレフィックス: {CTreeEvent.TASK_RETRY_PREFIX}")  # "task.retry."
+print(f"タスクリトライイベント: {CTreeEvent.TASK_RETRY}")  # "task.retry"
+print(f"タスクスキップイベント: {CTreeEvent.TASK_SKIP}")  # "task.skip"
 print(f"終了注入イベント: {CTreeEvent.TERMINATION_INPUT}")  # "termination.input"
 print(f"終了マージイベント: {CTreeEvent.TERMINATION_MERGE}")  # "termination.merge"
 ```

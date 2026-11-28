@@ -1,6 +1,6 @@
 # tests/runtime/test_errors.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 Verifies the custom exception hierarchy in `celestialflow.runtime.util_errors`, ensuring that exception inheritance, default messages, and additional fields all meet expectations.
@@ -30,7 +30,7 @@ Verifies the custom exception hierarchy in `celestialflow.runtime.util_errors`, 
 ## Key Scenarios
 - Verify that exceptions inherit from the correct parent class (multi-inheritance chain verification, e.g., `InvalidOptionError → ConfigurationError → CelestialFlowError`).
 - Verify that additional fields such as `field`, `value`, and `allowed` are preserved; `allowed` is normalized to a `tuple`.
-- Verify the default message format `"{prefix} {field}: {value}. Valid options are {allowed}."`, as well as the custom prefix when `prefix="Bad"`.
+- Verify that the message of `InvalidOptionError` contains the invalid `value` and the `allowed` tuple, as well as the custom prefix when `prefix="Bad"` (the implementation format is `"{prefix} {field}: {value}. Valid options are {allowed}."`; cases assert on fragments rather than matching the whole string).
 - Verify that different invalid field values (e.g., `execution_mode`, `graph_mode`, `log_level`) are all handled uniformly through `InvalidOptionError` and expose field information.
 - Verify that the default text and custom error messages are readable.
 

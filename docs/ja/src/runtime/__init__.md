@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/__init__.py
 
-> 📅 最終更新日: 2026/10/30
+> 📅 最終更新日: 2026/11/26
 
 Runtime モジュールは CelestialFlow タスク実行ランタイムのコアインフラストラクチャを提供し、実行時設定（`ReportConfig`）、タスクエンベロープ（Envelope）、キュー（Queue）などのコンポーネントを含みます。
 
@@ -82,7 +82,7 @@ from celestialflow.runtime import (
 
 ### 外部関連
 - **Graph モジュールとの連携**: `TaskGraph.run()` / `run_async()` / `restore_db()` の `report` パラメータの型が `ReportConfig` です；`TaskGraph` はノード間通信パイプラインとして `TaskInQueue`/`TaskOutQueue` を使用
-- **Assembly モジュールとの連携**: `run_graph_resources()` は `report` が `None` かどうかに基づいてリモートレポートリソースを組み立てるかどうかを決定
+- **Assembly モジュールとの連携**: `TaskGraph._run_resources()` は `report` が `None` かどうかに応じて、`run_local_resources()`（ローカル）または `run_reporting_resources()`（レポート）を呼び出して実行時リソースをアセンブリします
 - **Node モジュールとの連携**: ノードオブジェクトはデータ送受信の際に `TaskEnvelope`、`TaskInQueue`/`TaskOutQueue` を使用し、`util_types` の `MetricsView` を通じて読み取り専用の指標ビューを読み取る
 - **パッケージルート**: `celestialflow/__init__.py` が `ReportConfig` を再エクスポート（`from celestialflow import ReportConfig`）
 

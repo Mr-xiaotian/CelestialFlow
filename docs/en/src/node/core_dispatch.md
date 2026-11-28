@@ -1,6 +1,6 @@
 # src/celestialflow/node/core_dispatch.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 `core_dispatch.py` defines `TaskDispatch[T, R, Y]`, the "task scheduler" component held by `BaseTaskNode`. It pulls `TaskEnvelope` / termination signals from the node object's input queue, invokes the node callback serially / in threads / asynchronously according to `execution_mode`, and is responsible for merging termination signals, initializing / releasing thread pools, and handing exceptions caught at the worker's outermost layer back to the host's `handle_task_fail` for unified handling.
 
@@ -214,5 +214,5 @@ classDiagram
 2. **Termination signal path**: A single `TerminationSignal` in `TaskInQueue` will be merged with other sources into `TerminationIdPool`; when receiving the pool, the scheduler uniformly emits `TERMINATION_MERGE` and broadcasts it through `observers.on_event(TerminationMergeEvent(...))`.
 3. **Thread pool lifecycle**: `_pool` only temporarily exists in `dispatch_thread`, with `_init_pool` at entry and `_release_pool` at exit, so the same scheduler does not support cross-`start` reuse.
 4. **Async path does not block the event loop**: `dispatch_async` pulls input with `asyncio.to_thread(task_queue.get)` and controls concurrency through the `len` of the `pending` set plus `asyncio.wait(FIRST_COMPLETED)`, achieving "stream-while-running" without stalling the event loop; `asyncio.Semaphore` is not used.
-5. **Worker fallback exceptions go back to the host**: the outermost `except Exception` in `_worker` / `_async_worker` calls `task_node.handle_task_fail(task_envelope, exception)`; it no longer broadcasts a crash event to observers, nor writes `worker_crash` to the log inlet.
+5. **Worker fallback exceptions go back to the host**: the outermost `except Exception` in `_worker` / `_async_worker` calls `task_node.handle_task_fail(task_envelope, exception)`, so the host uniformly broadcasts the failure event and persists the error; the scheduler itself does not additionally broadcast a crash event.
 6. **Skip detection is supported**: `_worker` / `_async_worker` check `skip_func` before execution; if it is hit, they call `handle_task_skip` and return directly.

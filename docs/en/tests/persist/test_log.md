@@ -1,6 +1,6 @@
 # tests/persist/test_log.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
@@ -29,7 +29,7 @@ Verifies the log persistence capability of `LogObserver` in `celestialflow.persi
 | `TaskSuccessEvent` | `SUCCESS` | Task representation, result, elapsed time, `[task_id->success_id*]` |
 | `TaskFailEvent` | `ERROR` | Exception type and message, `[task_id->error_id*]` |
 | `TaskSkipEvent` | `SUCCESS` | Task representation, `[task_id->skip_id*]` |
-| `TaskRetryEvent` | `WARNING` | Retry count, exception type, `[task_id*]` |
+| `TaskRetryEvent` | `WARNING` | Retry count, exception type, `[task_id*->retry_id]` |
 | `TerminationInputEvent` | `DEBUG` | `[termination_id*]` |
 | `TerminationMergeEvent` | `TRACE` | `[parent_ids->termination_id*]` |
 
@@ -46,7 +46,7 @@ Verifies the log persistence capability of `LogObserver` in `celestialflow.persi
 ### `test_log_persistence`
 
 - Constructs `LogObserver(MetricsObserver(), log_level='INFO')` and calls `start()` to start the background writer thread.
-- Sequentially sends `GraphStartEvent` (graph name / mode / structure list / node metadata), `TaskRetryEvent` (carrying a `ValueError`), `GraphEndEvent`, and `NodeStartEvent`.
+- Sequentially sends `GraphStartEvent` (graph name / mode / structure list / node metadata), `TaskRetryEvent` (carrying a `ValueError` and a `retry_id`), `GraphEndEvent`, and `NodeStartEvent`.
 - Uses `wait_until` to poll until the log file exists and contains both the structure line `| node |` and the task representation `hello world`.
 - Calls `stop()` in `finally`; finally asserts that both `INFO` and `WARNING` level markers are present in the log file.
 

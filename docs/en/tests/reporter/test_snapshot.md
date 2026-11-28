@@ -1,34 +1,35 @@
 # tests/reporter/test_snapshot.py
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/26
 
 ## Purpose
 
 Verifies the status snapshot pipeline of the reporter module:
 
 - `to_status_snapshot()` projects a `NodeMetrics` mapping into a push payload;
-- `PushSnapshotHandler.on_tick()` reads the whole-graph metrics on every tick and hands a `kind="snapshot"` record to `PushInlet`;
-- `PushSnapshotHandler.on_event(GraphEndEvent)` pushes one final-status snapshot when the graph ends;
-- Snapshot records are pushed to `/api/push_snapshot` through `PushSpout`.
+- `SnapshotTicker.on_tick()` reads the whole-graph metrics once and enqueues one `SnapshotRecord` via `PushObserver.push_snapshot()`;
+- `PushSpout` pushes the snapshot record to `/api/push_snapshot`.
+
+> The supplementary final-status snapshot at graph end is handled by `PushObserver.on_event(GraphEndEvent)`; the related cases are in `test_push.md` and are not covered by this file.
 
 ## Core Test Objects
 
 | Object | Source | Description |
 |------|------|------|
-| `to_status_snapshot(metrics)` | `celestialflow.reporter.core_snapshot` | Pure projection function from node metrics to a status dictionary |
-| `PushSnapshotHandler` | `celestialflow.reporter` | Both a `TickHandler` and an `Observer` |
-| `PushInlet` / `PushSpout` / `PushRecord` | `celestialflow.reporter.core_push` | Snapshot enqueueing and pushing |
-| `GraphEndEvent` | `celestialflow.observer` | The event that triggers the final-status push |
+| `to_status_snapshot(metrics)` | `celestialflow.reporter.util_snapshot` | Pure projection function from node metrics to a status dictionary |
+| `SnapshotTicker(metrics_view, sink)` | `celestialflow.reporter` | A `Ticker` subclass; on each beat it projects the whole-graph metrics once and calls `sink.push_snapshot()` |
+| `PushObserver` | `celestialflow.reporter` | Satisfies the `SnapshotSink` protocol; `push_snapshot()` wraps the snapshot as a `SnapshotRecord` and enqueues it |
+| `PushSpout` / `SnapshotRecord` | `celestialflow.reporter` | Snapshot record and push spout |
 | `NodeMetrics` / `NodeStatus` | `celestialflow.runtime.util_types` | Metrics snapshot and node status enum |
-| `TickEvent` | `celestialflow.ticker` | Constructed directly, without starting a ticker |
+| `TickEvent` | `celestialflow.ticker` | Constructed directly, without starting a clock |
 
-## Key Fixtures and Fakes
+## Key Fakes and Helper Functions
 
 | Name | Purpose |
 |------|------|
 | `FakeMetricsView` | A read-only view stand-in implementing `get_node_metrics()` / `get_graph_metrics()`; `graph_calls` records the number of `get_graph_metrics()` calls |
 | `FakePushSession` | A `requests.Session` stand-in that records POSTs; `post()` returns a fixed successful response |
-| `make_metrics(node, *, succeeded=0)` | Builds `NodeMetrics` in `NodeStatus.RUNNING`: `start_time=1.0`, `end_time=0.0`, with `external_input` / `input_total` / `succeeded` / `processed` all equal to `succeeded` |
+| `make_metrics(node, *, succeeded=0)` | Builds `NodeMetrics` in `NodeStatus.RUNNING`: `start_time=1.0`, `end_time=0.0`, with `external_input` / `input_total` / `succeeded` / `processed` all equal to `succeeded`, failure / skip / pending counts 0, and empty upstream / downstream count dictionaries |
 | `make_event(seq)` | Builds a `TickEvent` with fixed time fields |
 
 ## Test Coverage Matrix
@@ -36,8 +37,7 @@ Verifies the status snapshot pipeline of the reporter module:
 | Case | Coverage Target |
 |------|---------|
 | `test_to_status_snapshot_projects_node_metrics` | The key set and field mapping of the projection output |
-| `test_handler_enqueues_snapshot_record` | `on_tick` enqueues one `kind="snapshot"` record and reads the whole-graph metrics only once |
-| `test_handler_pushes_final_snapshot_on_graph_end` | `GraphEndEvent` triggers one final-status snapshot push |
+| `test_handler_enqueues_snapshot_record` | `SnapshotTicker.on_tick` enqueues one `SnapshotRecord` and reads the whole-graph metrics only once |
 | `test_spout_pushes_snapshot_to_push_snapshot_endpoint` | The URL and payload of `POST /api/push_snapshot` (`session_id` / `snapshot` / `timestamp`) |
 
 ## Key Behavior Details
@@ -60,32 +60,29 @@ Verifies the status snapshot pipeline of the reporter module:
 | `upstream_counts` | `upstream_counts` |
 | `downstream_counts` | `downstream_counts` |
 
-The tests only assert `start_time` / `end_time` / `status` / `tasks_input` / `tasks_succeeded` / `upstream_counts` / `downstream_counts`; the remaining fields are guaranteed by the same dictionary comprehension.
+The test asserts that the key set is `{"s1"}`, and checks `start_time` / `end_time` / `status` / `tasks_input` / `tasks_succeeded` / `upstream_counts` / `downstream_counts`; the remaining fields are guaranteed by the same dictionary comprehension.
 
-### Two Trigger Paths
+### Beat-Triggered Path
 
 ```mermaid
 flowchart LR
-    Tick[Ticker each tick] --> H[PushSnapshotHandler.on_tick]
-    End[GraphEndEvent] --> H2[PushSnapshotHandler.on_event]
-    H --> View[FakeMetricsView.get_graph_metrics]
-    H2 --> View
+    Tick[SnapshotTicker.on_tick] --> View[FakeMetricsView.get_graph_metrics]
     View --> Proj[to_status_snapshot]
-    Proj --> Inlet[PushInlet.push_snapshot]
-    Inlet --> Q[(PushRecord queue)]
+    Proj --> Sink[PushObserver.push_snapshot]
+    Sink --> Q[(SnapshotRecord queue)]
     Q --> Spout[PushSpout._handle_record]
     Spout --> API["POST /api/push_snapshot"]
 ```
 
-- **Tick path**: `on_tick` → `_push_snapshot()` → `to_status_snapshot(get_graph_metrics())` → `PushInlet.push_snapshot()`. The test asserts `record.kind == "snapshot"`, `record.snapshot["s1"]["tasks_succeeded"] == 2`, and `view.graph_calls == 1`.
-- **Graph-end path**: `on_event` uses `match` to handle only `GraphEndEvent` and ignores other events. The test builds `GraphEndEvent(graph="g1", end_time=2.0, elapsed=1.0)` and asserts that a snapshot is enqueued immediately with `graph_calls == 1`.
-- The point of the extra push: snapshots are only produced on ticks, but graph teardown stops the ticker first, so the final status between the last tick and graph end (all nodes `STOPPED`, final counts) would not be captured by any tick. `PushSnapshotHandler` only does projection and enqueueing, with no network IO.
+- `SnapshotTicker.on_tick` → `to_status_snapshot(metrics_view.get_graph_metrics())` → `sink.push_snapshot(snapshot)`.
+- The test asserts that what is taken from `observer._spout.get_queue()` is a `SnapshotRecord`, that `record.snapshot["s1"]["tasks_succeeded"] == 2`, and that `view.graph_calls == 1`, proving that one trigger reads the whole-graph metrics only once.
+- `SnapshotTicker` only performs projection and enqueueing, with no network IO.
 
 ### Push Payload
 
 - Endpoint: `{base_url}/api/push_snapshot`.
 - Payload: `{"session_id": ..., "snapshot": {...}, "timestamp": time.time()}`.
-- The test enqueues directly with `inlet.push_snapshot({"s1": {"status": 1}})`, then calls `spout._handle_record(spout.get_queue().get())`, asserting `payload["snapshot"] == {"s1": {"status": 1}}` and `payload["timestamp"] > 0`.
+- The test first calls `observer.push_snapshot({"s1": {"status": 1}})` to enqueue, then synchronously takes the record out and hands it to `PushSpout._handle_record`, asserting `payload["snapshot"] == {"s1": {"status": 1}}` and `payload["timestamp"] > 0`.
 
 ## How to Run
 
@@ -105,8 +102,8 @@ uv run pytest tests/reporter/test_snapshot.py -k "endpoint" -v
 
 ## Notes
 
-- The tests do not start a `Ticker`; they call `on_tick` / `on_event` directly, so there is no timing jitter.
+- The tests do not start a `TickClock`; they call `on_tick` directly, so there is no timing jitter.
 - `FakeMetricsView.graph_calls` is used to confirm that one trigger reads the whole-graph metrics only once, avoiding duplicate snapshots inside the handler that would cause payload inconsistency or extra overhead.
-- The handler constructor arguments are `(metrics_view, inlet)`, where `inlet` must already have been `bind_spout`; the tests establish the binding with `PushInlet().bind_spout(spout)`.
+- The second argument of `SnapshotTicker` is the `SnapshotSink` protocol, and the tests pass in `PushObserver`; after enqueueing, the record is taken out synchronously through its internal spout queue.
 - `spout._session` is assigned a fake session directly to bypass `start()`, consistent with the approach in `test_push.py`.
-- The related implementation is in `src/celestialflow/reporter/core_snapshot.py`; for the semantics, see `docs/zh-CN/src/reporter/core_snapshot.md`.
+- The related implementation is in `src/celestialflow/reporter/core_snapshot.py` and `src/celestialflow/reporter/util_snapshot.py`; for the semantics, see `docs/zh-CN/src/reporter/core_snapshot.md`.

@@ -1,124 +1,132 @@
 # src/celestialflow/assembly/__init__.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
-`assembly` は CelestialFlow の**実行期リソース装配モジュール**です。1 回の実行に必要なグローバル観測者、バックグラウンド spout、リモート報告チャネル、メトロノームを集中して作成・登録・起動・回収することで、`TaskGraph.run()` と `TaskExecutor.run()` がそれぞれライフサイクル管理を重複実装するのを避けます。
+`assembly` は CelestialFlow の**実行期リソース装配モジュール**である。1 回の実行に必要な観測者、バックグラウンド永続化とプッシュチャネル、テンポクロックを集中して作成・登録・起動・回収し、`TaskGraph.run()` と `TaskExecutor.run()` がそれぞれライフサイクル管理を重複実装するのを避ける。
 
-モジュール自体の公開エントリは 2 つだけです：`run_graph_resources`（グラフレベル実行）と `run_node_resources`（単一ノード実行）。どちらも `contextmanager` であり、`with` 進入時にリソース装配を完了して lifecycle データベースパスを産出し、終了時に固定順序で収尾します。
+モジュールは `core_run.py` 内の 2 つの公開エントリのみを再エクスポートする：
 
-> パッケージレベルの `__init__.py` は `core_run.py` 内のこの 2 関数のみを再エクスポートします。`_persistence_resources` などのプライベート補助は外部に公開されません。また `assembly` は `celestialflow/__init__.py` からも再エクスポートされないため、必要な場合は `celestialflow.assembly` からインポートしてください。
+- `run_local_resources`：ローカル実行（報告なし）；
+- `run_reporting_resources`：リモート報告付きの実行。
+
+どちらも `contextmanager` であり、`with` 進入時にリソース装配を完了し、終了時に固定順序で収尾する。コンテキストは**値を産出しない**（`yield None`）。
+
+> パッケージレベルの `__init__.py` はこの 2 関数のみをエクスポートする。`assembly` は `celestialflow/__init__.py` から再エクスポートされないため、必要な場合は `celestialflow.assembly` からインポートする。
 
 ## エクスポートシンボル
 
 ```python
 __all__ = [
-    "run_graph_resources",
-    "run_node_resources",
+    "run_local_resources",
+    "run_reporting_resources",
 ]
 ```
 
 | エクスポートシンボル | 出典 | 説明 |
 |---------|------|------|
-| `run_graph_resources` | `core_run.py` | グラフレベルリソースコンテキスト：指標、lifecycle、log。必要に応じてリモート報告、タスク注入、メトロノームを追加 |
-| `run_node_resources` | `core_run.py` | 単一ノードリソースコンテキスト：指標、lifecycle、log。グラフ構造と報告には関与しない |
+| `run_local_resources` | `core_run.py` | ローカルリソースコンテキスト：指標、lifecycle、log + テンポクロック。報告とタスク注入には関与しない |
+| `run_reporting_resources` | `core_run.py` | 報告リソースコンテキスト：ローカルリソースに加えて `PushObserver`、`SnapshotTicker`、`InjectionTicker` を追加する |
 
 ## 装配範囲
 
-| リソース | `run_graph_resources` | `run_node_resources` |
-|------|:---------------------:|:--------------------:|
+| リソース | `run_local_resources` | `run_reporting_resources` |
+|------|:---------------------:|:-------------------------:|
 | `MetricsObserver`（指標書き込みモデル） | ✅ 内部で作成・登録 | ✅ 内部で作成・登録 |
-| `LifecycleObserver` + `LifecycleSpout` | ✅ | ✅ |
-| `LogObserver` + `LogSpout` | ✅ | ✅ |
-| `PushInlet` + `PushSpout` | ✅ `report is not None` の場合のみ | ❌ |
-| `PushSnapshotHandler` | ✅ `report is not None` の場合のみ | ❌ |
-| `InjectionHandler` + `InjectionTarget` | ✅ `report is not None` の場合のみ | ❌ |
-| `Ticker`（デフォルト 1 秒基準周期） | ✅ `report is not None` の場合のみ | ❌ |
-| `requests.Session`（報告と注入で共用） | ✅ `report is not None` の場合のみ | ❌ |
+| `LifecycleObserver` | ✅ | ✅ |
+| `LogObserver` | ✅ | ✅ |
+| `PushObserver` | ❌ | ✅ |
+| `SnapshotTicker` | ❌ | ✅ `tickers` に登録 |
+| `InjectionTicker`（`InjectionTarget` と連携） | ❌ | ✅ `tickers` に登録 |
+| `TickClock` | ✅ | ✅ |
 
-> ここでの `MetricsObserver` は**書き込み専用モデル**です：呼び出し側が渡した `ObserverHub` に登録され、ノードイベントによってカウントが駆動されます。その読み取り専用ビューは `LogObserver` と `PushSnapshotHandler` に渡され、ログ集約と状態スナップショットに使用されます。
+> `MetricsObserver` は**書き込み専用モデル**である：呼び出し側が渡した `ObserverHub` に登録され、ノードイベントによってカウントが駆動される。その読み取り専用ビューは `LogObserver` と `PushObserver` に渡され、ログ集約と状態スナップショットに使用される。
 
 ## 構造関係
 
 ```mermaid
 flowchart TD
     subgraph Entry["assembly エントリ"]
-        RG["run_graph_resources<br/>グラフレベルコンテキスト"]
-        RN["run_node_resources<br/>ノードレベルコンテキスト"]
+        RL["run_local_resources<br/>ローカルコンテキスト"]
+        RR["run_reporting_resources<br/>報告コンテキスト"]
     end
 
-    subgraph Core["_persistence_resources プライベートコンテキスト"]
+    subgraph Common["共通部分（両エントリ共通）"]
         M["MetricsObserver<br/>指標書き込みモデル"]
         L["LifecycleObserver<br/>SQLite ライフサイクル"]
         G["LogObserver<br/>テキストログ"]
+        C["TickClock<br/>クロック（唯一の時間源）"]
     end
 
-    subgraph Report["報告リンク（グラフレベルのみ + report）"]
-        SI["PushInlet<br/>イベントを PushRecord に変換"]
-        SS["PushSpout<br/>バックグラウンド HTTP プッシュ"]
-        SH["PushSnapshotHandler<br/>拍ごとのスナップショット + 終態の補送"]
-        IH["InjectionHandler<br/>拍ごとの注入取得"]
-        TK["Ticker<br/>1.0s 基準周期"]
-        HB["TickHub<br/>拍の配信"]
+    subgraph Report["報告リンク（報告エントリのみ）"]
+        PO["PushObserver<br/>イベントをプッシュレコードに変換"]
+        ST["SnapshotTicker<br/>拍ごとのスナップショット"]
+        IT["InjectionTicker<br/>拍ごとの注入取得"]
+        IH["InjectionTarget<br/>タスクグラフ"]
     end
 
-    RG --> M
-    RG --> L
-    RG --> G
-    RG --> Report
-    RN --> M
-    RN --> L
-    RN --> G
+    RL --> M
+    RL --> L
+    RL --> G
+    RL --> C
+    RR --> M
+    RR --> L
+    RR --> G
+    RR --> C
+    RR --> Report
 
-    SH --> SI
-    SI --> SS
-    IH --> HB
-    SH --> HB
-    TK --> HB
+    ST -->|push_snapshot| PO
+    IT -->|inject_tasks / inject_terminations| IH
+    C -->|駆動| ST
+    C -->|駆動| IT
 ```
 
 ## 使用例
 
-以下の例では 2 つの装配エントリを直接使用し、`InjectionTarget` プロトコルを満たす最小のグラフオブジェクトを作成して、コンテキストが産出する lifecycle データベースパスを確認します：
-
 ```python
-from collections.abc import Iterable, Mapping
-from typing import Any
-
-from celestialflow.assembly import run_graph_resources, run_node_resources
+from celestialflow.assembly import run_local_resources, run_reporting_resources
 from celestialflow.observer import ObserverHub
+from celestialflow.runtime import ReportConfig
+from celestialflow.ticker import TickHub
 
+# 1. ローカル実行：報告なし、ネットワーク IO なし
+with run_local_resources(
+    ObserverHub(),
+    TickHub(),
+    log_level="info",
+    interval=1.0,
+):
+    print("ローカル実行期リソースを起動しました")
 
+# 2. 報告を有効化：127.0.0.1:5005 に報告サービスが必要
 class DemoGraph:
-    """InjectionTarget プロトコルを満たす最小実装。"""
-
-    def inject_tasks(self, tasks: Mapping[str, Iterable[Any]]) -> None:
-        for node, values in tasks.items():
-            print(f"inject {list(values)} -> {node}")
+    def inject_tasks(self, tasks) -> None:
+        print("inject tasks:", list(tasks))
 
     def inject_terminations(self, nodes) -> None:
-        print(f"terminate {list(nodes)}")
+        print("inject terminations:", list(nodes))
 
 
-# グラフレベル：デフォルトではリモート報告を有効にしない
-graph_hub = ObserverHub()
-with run_graph_resources(graph_hub, DemoGraph(), log_level="info") as db_path:
-    print("グラフレベル lifecycle データベース:", db_path)
-
-# ノードレベル：InjectionTarget なし、報告なし
-node_hub = ObserverHub()
-with run_node_resources(node_hub, log_level="warning") as db_path:
-    print("ノードレベル lifecycle データベース:", db_path)
+with run_reporting_resources(
+    ObserverHub(),
+    TickHub(),
+    DemoGraph(),
+    log_level="debug",
+    interval=1.0,
+    report=ReportConfig("http://127.0.0.1:5005"),
+):
+    print("報告付き実行期リソースを起動しました")
 ```
 
-実行後、カレント作業ディレクトリに以下が生成されます：
+実行後、カレント作業ディレクトリに以下が生成される：
 
 - `lifecycles/<日付>/flow_lifecycle(<時刻>).sqlite3`
 - `logs/flow_log(<日付>).log`
 
 ## 注意事項
 
-1. **進入のたびに観測者が追加される**：`MetricsObserver`、`LifecycleObserver`、`LogObserver` はいずれもエントリが新規作成し、渡された hub に `add_observer()` します。同じ hub でコンテキストに繰り返し進入しないでください。そうしないとカウントの重複や重複書き込みが発生します。
-2. **`log_level` はまず正規化される**：大文字小文字を区別せず、前後の空白を除去します。不正なレベルは `InvalidOptionError`、文字列以外は `ConfigurationError` を送出します。
-3. **戻り値は `None` の可能性がある**：コンテキストが産出するのは `lifecycle.db_path` で、型は `Path | None` です。正常に起動した場合は実際のパスになります。
-4. **グラフレベルエントリのみが報告を処理する**：`run_node_resources` は `report` パラメータを一切受け付けず、独立したノードはリモート報告とタスク注入に関与しません。
-5. **収尾順序は固定**：グラフレベルコンテキストはまず ticker を停止し、次に lifecycle / log を停止し、最後にプッシュ spout を停止して HTTP セッションをクローズします。詳細は [`core_run.md`](./core_run.md) を参照してください。
+1. **進入のたびに観測者が追加される**：`MetricsObserver`、`LifecycleObserver`、`LogObserver`（および報告エントリの `PushObserver`）はいずれもエントリが新規作成し、渡された hub に `add_observer()` する。同じ hub でコンテキストに繰り返し進入しないこと。そうしないとカウントの重複や重複書き込みが発生する。
+2. **`log_level` はまず正規化される**：大文字小文字を区別せず、前後の空白を除去する。不正なレベルは `InvalidOptionError`、文字列以外は `ConfigurationError` を送出する。
+3. **`interval` は正でなければならない**：`TickClock` の構築時に検証され、`<= 0` は `ConfigurationError` を送出する。
+4. **報告を処理するのは報告エントリのみ**：`run_local_resources` は `report` と `injection_target` を受け取らず、独立ノードとローカルグラフ実行はリモート報告やタスク注入に関与しない。
+5. **コンテキストは db_path を産出しない**：lifecycle データベースのパスが必要な場合は、`observers.find(LifecycleObserver)` で観測者を取り出してからその `db_path` を読む。
+6. **収尾順序は固定**：`clock.stop()` → `tickers.stop()` → `observers.stop()`。詳細は [`core_run.md`](./core_run.md) を参照。

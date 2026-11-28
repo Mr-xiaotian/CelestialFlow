@@ -1,6 +1,6 @@
 # bench/bench_execution_mode.py
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/26
 
 ## 目的
 
@@ -53,7 +53,7 @@ async def fibonacci_async(n):
 
 1. **CPU 集約型タスクは GIL に制限される**：Python の GIL は同時に 1 つのスレッドのみが Python バイトコードを実行するよう制限する。`thread` モードでは 6 ワーカーを使用しても、純粋な計算の大部分は GIL により直列化される。
 2. **`asyncio` イベントループの競合**：`main()` は `asyncio.run()` を使用するため、Jupyter や既存のイベントループがある環境ではエラーが発生する。
-3. **`benchmark_executor` の出力形式**：このツールは `clone_executor()` を呼び出してテンプレートエグゼキュータを複製し、そのコピーに対して順に `set_execution_mode(mode)` を実行したうえで同一バッチのタスクを繰り返し実行し、最後に `Use time:<テーブル>` を出力する。合計時間 ≈ モード数 × 1 回あたりの所要時間であり、1 回あたりの所要時間は `max_workers` の並行度と単一タスクの所要時間によって決まる（`serial` はほぼタスク数 × 単一タスクの所要時間、`thread`/`async` は並行上限内で重ねて実行される）。`async` モードは渡された `executor_async` テンプレートを使用し、それ以外のモードは同期テンプレートを使用する。
+3. **`benchmark_executor` の出力形式**：このツールは `clone_node()` を呼び出してテンプレートエグゼキュータを複製し、そのコピーに対して順に `set_execution_mode(mode)` を実行したうえで同一バッチのタスクを繰り返し実行し、最後に `Use time:<テーブル>` を出力する。合計時間 ≈ モード数 × 1 回あたりの所要時間であり、1 回あたりの所要時間は `max_workers` の並行度と単一タスクの所要時間によって決まる（`serial` はほぼタスク数 × 単一タスクの所要時間、`thread`/`async` は並行上限内で重ねて実行される）。`async` モードは渡された `executor_async` テンプレートを使用し、それ以外のモードは同期テンプレートを使用する。
 
 ## 実行方法
 
@@ -203,4 +203,4 @@ bench_task_1: list[Any] = list(range(20, 35))
 ## 依存関係
 
 - `celestialflow`（`TaskExecutor`、`benchmark_executor`）
-- スクリプト中の `# executor.add_observer(TaskProgress())` などの行はすべてコメント状態であり、現在はいかなるオブザーバーも有効化していない
+- スクリプト中の `# executor.add_observer(TaskProgress())` などの行はすべてコメント状態であり、現在はいかなるオブザーバーも有効化していない；`TaskProgress` は現在のソースコードには存在せず、これらのコメントは歴史的な残留物にすぎないため、コメントを解除すべきではない
