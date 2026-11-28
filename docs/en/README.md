@@ -1,6 +1,6 @@
 # CelestialFlow — A Lightweight, Parallel, Graph-Based Python Task Scheduling Framework
 
-> 📅 Last Updated: 2026/11/13
+> 📅 Last Updated: 2026/11/28
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Mr-xiaotian/CelestialFlow/main/img/logo.png" width="1080" alt="CelestialFlow Logo">
@@ -250,46 +250,48 @@ If you want to view bench content, this data also serves as the basis for some o
 ## File Structure
 
 ```
-📁 CelestialFlow	(594MB 775KB 69B)
-    📁 bench           	(356KB 464B)
-        📁 [1 excluded directory]                  	(233KB 797B)
+📁 CelestialFlow	(769MB 928KB 138B)
+    📁 bench           	(361KB 634B)
+        📁 [1 excluded directory]                  	(236KB 964B)
         🐍 bench_datastructures.py          	(6KB 690B)
         🐍 bench_execution_mode.py          	(2KB 707B)
         🐍 bench_funnel_vs_lock.py          	(21KB 885B)
         🐍 bench_futures_memory.py          	(2KB 269B)
-        🐍 bench_gil_vs_nogil.py            	(10KB 552B)
-        🐍 bench_graph_mode.py              	(6KB 614B)
+        🐍 bench_gil_vs_nogil.py            	(10KB 524B)
+        🐍 bench_graph_mode.py              	(8KB 723B)
         🐍 bench_hash.py                    	(7KB 67B)
         🐍 bench_hash_container.py          	(3KB 1009B)
         🐍 bench_hash_memory.py             	(3KB 655B)
-        🐍 bench_http_grpc.py               	(2KB 530B)
+        🐍 bench_http_grpc.py               	(2KB 515B)
         🐍 bench_ipc_queue.py               	(7KB 104B)
         🐍 bench_lock_overhead.py           	(9KB 421B)
         🐍 bench_mpqueue_vs_shared_memory.py	(13KB 127B)
         🐍 bench_observer.py                	(6KB 657B)
-        🐍 bench_persist_spout.py           	(4KB 172B)
+        🐍 bench_persist_spout.py           	(4KB 109B)
         🐍 bench_queue.py                   	(5KB 857B)
         🐍 bench_requests.py                	(6KB 813B)
         🐍 bench_tqdm.py                    	(1KB 235B)
         🐍 bench_utils.py                   	(543B)
-    📁 demo            	(809KB 719B)
-        📁 [4 excluded directories]   	(754KB 603B)
+    📁 demo            	(819KB 210B)
+        📁 [4 excluded directories]   	(759KB 220B)
+        🐍 demo_ctree.py     	(6KB 985B)
         🐍 demo_executor.py  	(1KB 557B)
         🐍 demo_funnel.py    	(2KB 286B)
-        🐍 demo_graph.py     	(2KB 975B)
+        🐍 demo_graph.py     	(2KB 481B)
         🐍 demo_network.py   	(3KB 756B)
-        🐍 demo_nodes.py     	(3KB 915B)
+        🐍 demo_nodes.py     	(3KB 770B)
         🐍 demo_observer.py  	(2KB 445B)
-        🐍 demo_redis.py     	(8KB 595B)
-        🐍 demo_skip_dedup.py	(6KB 286B)
-        🐍 demo_structure.py 	(8KB 448B)
-        🐍 demo_utils.py     	(6KB 263B)
-        🐍 demo_web.py       	(8KB 734B)
-    📁 docs            	(2MB 424KB 355B)
-        📁 en[collapsed]   	(759KB 226B)
-        📁 ja[collapsed]   	(874KB 132B)
-        📁 zh-CN[collapsed]	(838KB 1021B)
-    📁 experiments     	(3KB 21B)
+        🐍 demo_redis.py     	(8KB 808B)
+        🐍 demo_skip_dedup.py	(6KB 271B)
+        🐍 demo_structure.py 	(8KB 59B)
+        🐍 demo_utils.py     	(5KB 215B)
+        🐍 demo_web.py       	(8KB 501B)
+    📁 docs            	(2MB 875KB 757B)
+        📁 en[collapsed]   	(936KB 498B)
+        📁 ja[collapsed]   	(1MB 55KB 767B)
+        📁 zh-CN[collapsed]	(907KB 516B)
+    📁 experiments     	(7KB 677B)
+        📁 [1 excluded directory]       	(4KB 656B)
         🐍 experiment_networkx.py	(1KB 908B)
         🐍 experiment_tqdm.py    	(1KB 137B)
     📁 img             	(5MB 871KB 242B)
@@ -297,50 +299,60 @@ If you want to view bench content, this data also serves as the basis for some o
         📷 logo(old).png       	(836KB 542B)
         📷 logo.png            	(122KB 747B)
         📷 scc_condensation.svg	(17KB 1B)
-    📁 src             	(1MB 660KB 11B)
-        📁 celestialflow[collapsed]	(1MB 640KB 713B)
-        📁 [1 excluded directory]      	(19KB 322B)
-    📁 tests           	(3MB 662KB 157B)
-        📁 assembly[collapsed]   	(76KB 371B)
-        📁 benchmark[collapsed]  	(75KB 37B)
-        📁 funnel[collapsed]     	(119KB 944B)
-        📁 graph[collapsed]      	(1MB 22KB 263B)
-        📁 node[collapsed]       	(704KB 568B)
-        📁 observer[collapsed]   	(229KB 814B)
-        📁 persist[collapsed]    	(269KB 262B)
-        📁 reporter[collapsed]   	(248KB 570B)
-        📁 runtime[collapsed]    	(327KB 569B)
-        📁 ticker[collapsed]     	(98KB 313B)
-        📁 [3 excluded directories]    	(536KB 268B)
-        🐍 conftest.py        	(2KB 298B)
-    📁 [12 excluded directories]	(579MB 932KB 150B)
+    📁 src             	(1MB 727KB 802B)
+        📁 celestialflow[collapsed]	(1MB 708KB 40B)
+        📁 [1 excluded directory]      	(19KB 762B)
+    📁 tests           	(3MB 831KB 542B)
+        📁 assembly[collapsed] 	(82KB 902B)
+        📁 benchmark[collapsed]	(100KB 208B)
+        📁 funnel[collapsed]   	(119KB 944B)
+        📁 graph[collapsed]    	(1MB 35KB 294B)
+        📁 node[collapsed]     	(710KB 500B)
+        📁 observer[collapsed] 	(242KB 1018B)
+        📁 persist[collapsed]  	(319KB 306B)
+        📁 reporter[collapsed] 	(253KB 84B)
+        📁 runtime[collapsed]  	(328KB 572B)
+        📁 ticker[collapsed]   	(148KB 268B)
+        📁 [3 excluded directories]  	(536KB 268B)
+        🐍 conftest.py      	(2KB 298B)
+    📁 [12 excluded directories]	(754MB 376KB 280B)
     ❓ .env            	(484B)
     ❓ .gitignore      	(1KB 315B)
     📝 AGENTS.md       	(2KB 800B)
     ❓ LICENSE         	(1KB 65B)
     ❓ Makefile        	(149B)
     ⚙️ pyproject.toml  	(2KB 624B)
-    📝 README.md       	(16KB 802B)
-    🔒 uv.lock         	(126KB 855B)
+    📝 README.md       	(17KB 908B)
+    🔒 uv.lock         	(126KB 841B)
 ```
 <p align="center">
-  <em>celestial-flow 3.3.4</em>
+  <em>celestial-flow 3.3.5</em>
 </p>
 
 (This view was generated by `inst_file.FileTree.print_tree()` from my other project [CelestialVault](https://github.com/Mr-xiaotian/CelestialVault). Conversion to an image was done with [Carbon](https://carbon.now.sh).)
 
 ## Version Log
-
-- 3.3.4
+- 3.3.5
   - feat:
-    - Added a `find` method to `ObserverHub`, used to find observers of a specified type
+    - [IMPORTANT] Added two more tables, `event` and `parent_evnet`, to the lifecycle SQLite database
+      - Used to record event causality when there is no external `celestiaftree`
+    - Both `graph` and `node` can now add `Ticker` autonomously via `add_ticker`, and `interval` has been added to `*.run` to control the base interval of `TickerClock`
+    - `clone_executor` renamed to `clone_node`; any node can now be cloned
   - refactor:
-    - Moved the individual event handling methods in observers under `on_event`
-    - Separated the tangled `observer/inlet` in `log` and `lifecycle`
-      - Standalone `*Observer` classes are now established to coordinate `spout/inlet`
-    - Replaced `dict[str, Any]` with explicit dataclasses in `lifecycle`
-    - `graph` and `node` no longer store `_lifecycle_db_path`
-    - Normalized the input parameter types of `graph.run` and `graph.inject_tasks`
+    - [IMPORTANT] Major refactor of the entire `ticker`
+      - Currently `TickerHub` inherits from `Ticker`; neither is responsible for timing, and a separate `TickerClock` handles timing and wakes up `Ticker`
+    - Renamed the two runtime control functions `run_graph_resources/run_node_resources` to `run_local_resources/run_reporting_resources` to better fit their use cases
+    - Added `start/end` methods in `observer/ticker` to control resource startup and shutdown
+    - Added `PushObserver` to coordinate the related `spout/inlet`
+      - Similar to `log` and `lifecycle` in the previous version
+    - No longer forcibly attaching the `observer` trait to the snapshot ticker just to handle the final round of snapshot reporting when the graph ends; instead, the push observer calls `MetricObserver` on its own to perform the report
+    - Added a `parent_ids` attribute to the `TaskInputEvent` event
+    - Renamed the existing `records` table in lifecycle to `status`, and split the original `event_id` attribute into `input_event_id` and `currect_event_id`
+  - fix:
+    - Fixed bench functions failing to run because of newly added parameters
+  - chore:
+    - Added `demo_ctree` to demonstrate how to record events externally with the `celestialtree` library
+    - Added `bench_graph_3` to `bench_graph_mode` to demonstrate the new `clone_node`
 
 For more past logs, see:
 

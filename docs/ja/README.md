@@ -1,6 +1,6 @@
 # CelestialFlow —— 軽量で並列処理可能なグラフ構造ベースの Python タスクスケジューリングフレームワーク
 
-> 📅 最終更新日: 2026/11/13
+> 📅 最終更新日: 2026/11/28
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Mr-xiaotian/CelestialFlow/main/img/logo.png" width="1080" alt="CelestialFlow Logo">
@@ -250,46 +250,48 @@ flowchart TD
 ## ファイル構造（File Structure）
 
 ```
-📁 CelestialFlow	(594MB 775KB 69B)
-    📁 bench           	(356KB 464B)
-        📁 [1項除外のディレクトリ]                  	(233KB 797B)
+📁 CelestialFlow	(769MB 928KB 138B)
+    📁 bench           	(361KB 634B)
+        📁 [1項除外のディレクトリ]                  	(236KB 964B)
         🐍 bench_datastructures.py          	(6KB 690B)
         🐍 bench_execution_mode.py          	(2KB 707B)
         🐍 bench_funnel_vs_lock.py          	(21KB 885B)
         🐍 bench_futures_memory.py          	(2KB 269B)
-        🐍 bench_gil_vs_nogil.py            	(10KB 552B)
-        🐍 bench_graph_mode.py              	(6KB 614B)
+        🐍 bench_gil_vs_nogil.py            	(10KB 524B)
+        🐍 bench_graph_mode.py              	(8KB 723B)
         🐍 bench_hash.py                    	(7KB 67B)
         🐍 bench_hash_container.py          	(3KB 1009B)
         🐍 bench_hash_memory.py             	(3KB 655B)
-        🐍 bench_http_grpc.py               	(2KB 530B)
+        🐍 bench_http_grpc.py               	(2KB 515B)
         🐍 bench_ipc_queue.py               	(7KB 104B)
         🐍 bench_lock_overhead.py           	(9KB 421B)
         🐍 bench_mpqueue_vs_shared_memory.py	(13KB 127B)
         🐍 bench_observer.py                	(6KB 657B)
-        🐍 bench_persist_spout.py           	(4KB 172B)
+        🐍 bench_persist_spout.py           	(4KB 109B)
         🐍 bench_queue.py                   	(5KB 857B)
         🐍 bench_requests.py                	(6KB 813B)
         🐍 bench_tqdm.py                    	(1KB 235B)
         🐍 bench_utils.py                   	(543B)
-    📁 demo            	(809KB 719B)
-        📁 [4項除外のディレクトリ]   	(754KB 603B)
+    📁 demo            	(819KB 210B)
+        📁 [4項除外のディレクトリ]   	(759KB 220B)
+        🐍 demo_ctree.py     	(6KB 985B)
         🐍 demo_executor.py  	(1KB 557B)
         🐍 demo_funnel.py    	(2KB 286B)
-        🐍 demo_graph.py     	(2KB 975B)
+        🐍 demo_graph.py     	(2KB 481B)
         🐍 demo_network.py   	(3KB 756B)
-        🐍 demo_nodes.py     	(3KB 915B)
+        🐍 demo_nodes.py     	(3KB 770B)
         🐍 demo_observer.py  	(2KB 445B)
-        🐍 demo_redis.py     	(8KB 595B)
-        🐍 demo_skip_dedup.py	(6KB 286B)
-        🐍 demo_structure.py 	(8KB 448B)
-        🐍 demo_utils.py     	(6KB 263B)
-        🐍 demo_web.py       	(8KB 734B)
-    📁 docs            	(2MB 424KB 355B)
-        📁 en[折り畳み]   	(759KB 226B)
-        📁 ja[折り畳み]   	(874KB 132B)
-        📁 zh-CN[折り畳み]	(838KB 1021B)
-    📁 experiments     	(3KB 21B)
+        🐍 demo_redis.py     	(8KB 808B)
+        🐍 demo_skip_dedup.py	(6KB 271B)
+        🐍 demo_structure.py 	(8KB 59B)
+        🐍 demo_utils.py     	(5KB 215B)
+        🐍 demo_web.py       	(8KB 501B)
+    📁 docs            	(2MB 875KB 757B)
+        📁 en[折り畳み]   	(936KB 498B)
+        📁 ja[折り畳み]   	(1MB 55KB 767B)
+        📁 zh-CN[折り畳み]	(907KB 516B)
+    📁 experiments     	(7KB 677B)
+        📁 [1項除外のディレクトリ]       	(4KB 656B)
         🐍 experiment_networkx.py	(1KB 908B)
         🐍 experiment_tqdm.py    	(1KB 137B)
     📁 img             	(5MB 871KB 242B)
@@ -297,49 +299,60 @@ flowchart TD
         📷 logo(old).png       	(836KB 542B)
         📷 logo.png            	(122KB 747B)
         📷 scc_condensation.svg	(17KB 1B)
-    📁 src             	(1MB 660KB 11B)
-        📁 celestialflow[折り畳み]	(1MB 640KB 713B)
-        📁 [1項除外のディレクトリ]      	(19KB 322B)
-    📁 tests           	(3MB 662KB 157B)
-        📁 assembly[折り畳み]   	(76KB 371B)
-        📁 benchmark[折り畳み]  	(75KB 37B)
-        📁 funnel[折り畳み]     	(119KB 944B)
-        📁 graph[折り畳み]      	(1MB 22KB 263B)
-        📁 node[折り畳み]       	(704KB 568B)
-        📁 observer[折り畳み]   	(229KB 814B)
-        📁 persist[折り畳み]    	(269KB 262B)
-        📁 reporter[折り畳み]   	(248KB 570B)
-        📁 runtime[折り畳み]    	(327KB 569B)
-        📁 ticker[折り畳み]     	(98KB 313B)
-        📁 [3項除外のディレクトリ]    	(536KB 268B)
-        🐍 conftest.py        	(2KB 298B)
-    📁 [12項除外のディレクトリ]	(579MB 932KB 150B)
+    📁 src             	(1MB 727KB 802B)
+        📁 celestialflow[折り畳み]	(1MB 708KB 40B)
+        📁 [1項除外のディレクトリ]      	(19KB 762B)
+    📁 tests           	(3MB 831KB 542B)
+        📁 assembly[折り畳み] 	(82KB 902B)
+        📁 benchmark[折り畳み]	(100KB 208B)
+        📁 funnel[折り畳み]   	(119KB 944B)
+        📁 graph[折り畳み]    	(1MB 35KB 294B)
+        📁 node[折り畳み]     	(710KB 500B)
+        📁 observer[折り畳み] 	(242KB 1018B)
+        📁 persist[折り畳み]  	(319KB 306B)
+        📁 reporter[折り畳み] 	(253KB 84B)
+        📁 runtime[折り畳み]  	(328KB 572B)
+        📁 ticker[折り畳み]   	(148KB 268B)
+        📁 [3項除外のディレクトリ]  	(536KB 268B)
+        🐍 conftest.py      	(2KB 298B)
+    📁 [12項除外のディレクトリ]	(754MB 376KB 280B)
     ❓ .env            	(484B)
     ❓ .gitignore      	(1KB 315B)
     📝 AGENTS.md       	(2KB 800B)
     ❓ LICENSE         	(1KB 65B)
     ❓ Makefile        	(149B)
     ⚙️ pyproject.toml  	(2KB 624B)
-    📝 README.md       	(16KB 802B)
-    🔒 uv.lock         	(126KB 855B)
+    📝 README.md       	(17KB 908B)
+    🔒 uv.lock         	(126KB 841B)
 ```
 <p align="center">
-  <em>celestial-flow 3.3.4</em>
+  <em>celestial-flow 3.3.5</em>
 </p>
 
 （このビューは、私の別プロジェクト [CelestialVault](https://github.com/Mr-xiaotian/CelestialVault) の inst_file.FileTree.print_tree() によって生成されました。画像への変換は [Carbon](https://carbon.now.sh) を使用しています。）
 
 ## バージョン履歴（Version Log）
-- 3.3.4
+- 3.3.5
   - feat:
-    - `ObserverHub` に `find` メソッドを追加し、指定した型の observer を検索できるようにした
+    - [IMPORTANT] lifecycle の sqlite に `event` と `parent_evnet` の 2 つのテーブルを追加
+      - 外部の `celestiaftree` がない状況でもイベントの因果関係を記録するため
+    - `graph` と `node` の両方で `add_ticker` により自主的に `Ticker` を追加でき、さらに `*.run` に `interval` を新設して `TickerClock` の基本間隔を制御できるようにした
+    - `clone_executor` を `clone_node` に改名し、任意の node をクローンできるようにした
   - refactor:
-    - observer 内の各イベント処理メソッドを `on_event` に統合
-    - `log` と `lifecycle` で混在していた `observer/inlet` を分離
-      - 現在は個別の `*Observer` を設けて `spout/inlet` を統括
-    - `lifecycle` で `dict[str, Any]` を明確な dataclass に置き換え
-    - `graph` と `node` で `_lifecycle_db_path` を保持しなくなった
-    - `graph.run` と `graph.inject_tasks` の入力引数型を正規化
+    - [IMPORTANT] `ticker` 全体を大幅にリファクタリング
+      - 現在 `TickerHub` は `Ticker` を継承しており、両者とも計時を担当せず、別個の `TickerClock` が計時と `Ticker` の起床を担当する
+    - 2 つのランタイム制御関数 `run_graph_resources/run_node_resources` を `run_local_resources/run_reporting_resources` に改名し、使用シーンにより適合させた
+    - `observer/ticker` に `start/end` メソッドを追加し、リソースの起動と停止を制御できるようにした
+    - 関連する `spout/inlet` を統一的に管理する `PushObserver` を追加
+      - 前バージョンの `log` と `lifecycle` のように
+    - graph 終了時の最後の 1 回の snapshot 報告を処理するために snapshot ticker に無理に `observer` 特性を付与するのをやめ、代わりに push observer 内で自主的に `MetricObserver` を呼び出して報告を完了するようにした
+    - `TaskInputEvent` イベントに `parent_ids` 属性を追加
+    - lifecycle の既存の `records` テーブルを `status` に改名し、既存の `event_id` 属性を `input_event_id` と `currect_event_id` に分割
+  - fix:
+    - 新たに引数が追加されたことで bench 関数が実行できなくなっていた問題を修正
+  - chore:
+    - `celestialtree` ライブラリを使用して外部でイベントを記録する方法を示す `demo_ctree` を追加
+    - `bench_graph_mode` に `bench_graph_3` を追加し、新しい `clone_node` を紹介
 
 過去のログの詳細は以下をご覧ください：
 

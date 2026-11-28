@@ -1,6 +1,6 @@
 # CelestialFlow ——一个轻量级、可并行、基于图结构的 Python 任务调度框架
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/11/28
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Mr-xiaotian/CelestialFlow/main/img/logo.png" width="1080" alt="CelestialFlow Logo">
