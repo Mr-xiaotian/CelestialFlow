@@ -398,7 +398,7 @@ def update_retry_by_input_event_id(
     current_event_id: int,
     *,
     ts: float,
-    retry_times: int,
+    fail_times: int,
     error_type: str = "",
     error_message: str = "",
 ) -> bool:
@@ -411,7 +411,7 @@ def update_retry_by_input_event_id(
     :param input_event_id: 任务输入事件 ID
     :param current_event_id: 当前状态对应的最新事件 ID
     :param ts: 生命周期更新时间戳
-    :param retry_times: 已重试次数
+    :param fail_times: 失败次数
     :param error_type: 最近一次失败的错误类型，默认空字符串
     :param error_message: 最近一次失败的错误消息，默认空字符串
     :return: 是否更新到记录
@@ -425,7 +425,7 @@ def update_retry_by_input_event_id(
         """,
         [
             int(current_event_id),
-            int(retry_times),
+            int(fail_times),
             ts,
             error_type,
             error_message,

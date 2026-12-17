@@ -32,6 +32,7 @@ def _get_clone_init_kwargs(
         "max_queue_size": node.max_queue_size,
         "max_info": node.max_info,
         "skip_func": node.skip_func,
+        "delay_func": node.delay_func,
     }
 
 

@@ -146,8 +146,14 @@ class TaskDispatch[T, R, Y]:
                         # 如果无重试机会或非可试异常, 则直接处理失败
                         self.task_node.handle_task_fail(task_envelope, exception)
                         return
+
                     # 重试
-                    self.task_node.log_task_retry(task_envelope, exception, fail_times)
+                    delay_time = 0.0
+                    if self.task_node.delay_func is not None:
+                        delay_time = self.task_node.delay_func(fail_times)
+                    self.task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    if delay_time > 0:
+                        time.sleep(delay_time)
 
         except Exception as exception:
             self.task_node.handle_task_fail(task_envelope, exception)
@@ -181,8 +187,14 @@ class TaskDispatch[T, R, Y]:
                     ):
                         self.task_node.handle_task_fail(task_envelope, exception)
                         return
+
                     # 重试
-                    self.task_node.log_task_retry(task_envelope, exception, fail_times)
+                    delay_time = 0.0
+                    if self.task_node.delay_func is not None:
+                        delay_time = self.task_node.delay_func(fail_times)
+                    self.task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    if delay_time > 0:
+                        await asyncio.sleep(delay_time)
 
         except Exception as exception:
             self.task_node.handle_task_fail(task_envelope, exception)

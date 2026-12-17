@@ -248,8 +248,8 @@ class LogObserver(Observer):
             case TaskRetryEvent():
                 self._log(
                     "WARNING",
-                    f"In '{event.node}', Task {event.task_repr} failed "
-                    + f"{event.retry_times} times and will retry: "
+                    f"In '{event.node}', Task {event.task_repr} failed {event.fail_times} times "
+                    + f"and retry after delay {event.delay_time}s: "
                     + f"({type(event.exception).__name__}). "
                     + f"[{event.task_id}*->{event.retry_id}]",
                 )

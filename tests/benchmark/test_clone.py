@@ -24,6 +24,21 @@ class TestUtilClone:
         assert cloned.func is executor.func
         assert cloned.execution_mode == executor.execution_mode
 
+    def test_clone_node_executor_keeps_delay_func(self):
+        """克隆节点应保留重试延迟函数。"""
+
+        def delay_func(fail_times: int) -> float:
+            return float(fail_times)
+
+        executor = TaskExecutor(
+            name="test_exec",
+            func=lambda x: x,
+            delay_func=delay_func,
+        )
+        cloned = clone_node(executor)
+
+        assert cloned.delay_func is delay_func
+
     def test_clone_node_executor_different_object(self):
         """克隆返回的是不同对象。"""
         executor = TaskExecutor(name="test_exec", func=lambda x: x)

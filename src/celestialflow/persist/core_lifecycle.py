@@ -96,7 +96,7 @@ class UpdateRetryRecord:
     :param retry_id: 重试事件 ID
     :param ts: 记录时间戳
     :param node: 节点名称
-    :param retry_times: 已重试次数
+    :param fail_times: 失败次数
     :param error_type: 最近一次异常类型名称
     :param error_message: 最近一次异常消息
     """
@@ -105,7 +105,7 @@ class UpdateRetryRecord:
     retry_id: int
     ts: float
     node: str
-    retry_times: int
+    fail_times: int
     error_type: str
     error_message: str
 
@@ -296,7 +296,7 @@ class LifecycleSpout(BaseSpout):
                         record.input_event_id,
                         record.retry_id,
                         ts=record.ts,
-                        retry_times=record.retry_times,
+                        fail_times=record.fail_times,
                         error_type=record.error_type,
                         error_message=record.error_message,
                     )
@@ -469,7 +469,7 @@ class LifecycleObserver(Observer):
                         retry_id=event.retry_id,
                         ts=datetime.now().timestamp(),
                         node=event.node,
-                        retry_times=event.retry_times,
+                        fail_times=event.fail_times,
                         error_type=type(error).__name__,
                         error_message=str(error),
                     )

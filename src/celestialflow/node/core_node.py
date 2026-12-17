@@ -79,6 +79,7 @@ class BaseTaskNode[T, R, Y]:
     execution_mode: str
     func: Callable[[T], R] | Callable[[T], Awaitable[R]]
     skip_func: Callable[[T], bool] | None
+    delay_func: Callable[[int], float] | None
     ctree_client: EventClient
     observers: ObserverHub
     tickers: TickHub
@@ -96,6 +97,7 @@ class BaseTaskNode[T, R, Y]:
         max_queue_size: int = 0,
         max_info: int = 50,
         skip_func: Callable[[T], bool] | None = None,
+        delay_func: Callable[[int], float] | None = None,
     ):
         """
         初始化 BaseTaskNode
@@ -109,6 +111,8 @@ class BaseTaskNode[T, R, Y]:
         :param max_info: 日志中每条信息的最大长度，默认 50
         :param skip_func: 任务跳过判定函数，接受单个任务参数并返回 ``bool``；
             返回 ``True`` 时该任务不执行 ``func`` 而直接记为跳过，默认 ``None`` 表示不跳过任何任务
+        :param delay_func: 重试延迟函数，接受当前失败次数 ``fail_times`` 并返回重试前的等待秒数；
+            默认 ``None`` 表示不等待
         :note:
             ``start()`` / ``start_async()`` 为一次性调用；启动前的 setter 与 observer
             注册允许重复调用。
@@ -117,6 +121,7 @@ class BaseTaskNode[T, R, Y]:
         self.set_name(name)
         self._set_func(func)
         self.set_skip_func(skip_func)
+        self.set_delay_func(delay_func)
 
         self.set_execution_mode(execution_mode)
         self.max_workers = max_workers or min(32, (os.cpu_count() or 1) + 4)
@@ -211,6 +216,28 @@ class BaseTaskNode[T, R, Y]:
             )
 
         self.skip_func = skip_func
+
+    def set_delay_func(self, delay_func: Callable[[int], float] | None) -> None:
+        """
+        设置重试延迟函数。
+
+        :param delay_func: 接受当前失败次数 ``fail_times`` 并返回重试前等待秒数的函数；
+            ``None`` 表示不等待
+        :raises ConfigurationError: 延迟函数未接受恰好一个位置参数
+        :raises CallableParameterKindError: 延迟函数包含 VAR/KEYWORD 参数
+        """
+        if delay_func is None:
+            self.delay_func = None
+            return
+
+        parameter_count = validate_executor_func_signature(delay_func)
+        if parameter_count != 1:
+            raise ConfigurationError(
+                f"BaseTaskNode delay_func '{getattr(delay_func, '__name__', type(delay_func).__name__)}' "
+                "must accept exactly one positional fail_times argument."
+            )
+
+        self.delay_func = delay_func
 
     def set_execution_mode(self, execution_mode: str) -> None:
         """
@@ -442,6 +469,7 @@ class BaseTaskNode[T, R, Y]:
         task_envelope: TaskEnvelope[T],
         exception: Exception,
         fail_times: int,
+        delay_time: float,
     ) -> None:
         """
         为重试任务生成新的信封 ID 并记录日志
@@ -449,6 +477,7 @@ class BaseTaskNode[T, R, Y]:
         :param task_envelope: 发生异常的任务
         :param exception: 捕获的异常
         :param fail_times: 当前失败次数
+        :param delay_time: 本次重试前的等待秒数
         """
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
@@ -463,8 +492,9 @@ class BaseTaskNode[T, R, Y]:
                 task=task,
                 task_repr=self._get_repr(task),
                 exception=exception,
+                fail_times=fail_times,
+                delay_time=delay_time,
                 task_id=task_id,
-                retry_times=fail_times,
                 retry_id=retry_id,
             )
         )

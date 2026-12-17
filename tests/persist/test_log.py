@@ -39,7 +39,9 @@ class TestLogPersistence:
                 )
             )
             observer.on_event(
-                TaskRetryEvent("func", None, "hello world", ValueError("oops"), 0, 1, 2)
+                TaskRetryEvent(
+                    "func", None, "hello world", ValueError("oops"), 1, 0.0, 0, 2
+                )
             )
             observer.on_event(GraphEndEvent("test_graph", 2.0, 1.0))
             observer.on_event(

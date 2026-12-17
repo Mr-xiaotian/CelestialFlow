@@ -3,7 +3,7 @@
 import pytest
 
 from celestialflow import TaskExecutor
-from celestialflow.runtime.util_errors import InvalidOptionError
+from celestialflow.runtime.util_errors import ConfigurationError, InvalidOptionError
 
 
 def add_one(x: int) -> int:
@@ -72,6 +72,30 @@ class TestBaseTaskNodeConfig:
             "RuntimeError",
             "KeyError",
         }
+
+    def test_default_delay_func_none(self) -> None:
+        """默认不配置重试延迟函数。"""
+        node = TaskExecutor("AddOneDelayDefault", add_one)
+
+        assert node.delay_func is None
+
+    def test_delay_func_valid_and_invalid_signature(self) -> None:
+        """重试延迟函数必须恰好接受一个位置参数。"""
+        node = TaskExecutor("AddOneDelayConfig", add_one)
+
+        def delay_func(fail_times: int) -> float:
+            return float(fail_times)
+
+        node.set_delay_func(delay_func)
+        assert node.delay_func is delay_func
+
+        with pytest.raises(ConfigurationError):
+            node.set_delay_func(lambda: 0.0)
+        with pytest.raises(ConfigurationError):
+            node.set_delay_func(lambda first, second: 0.0)
+
+        node.set_delay_func(None)
+        assert node.delay_func is None
 
     def test_get_meta_reports_build_time_fields(self) -> None:
         """get_meta 应只含构建期元信息。"""

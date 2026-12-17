@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from queue import Queue
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -448,6 +449,43 @@ class TestHandlerCrashKeepsTerminationSignal:
         assert observer.calls == 1
         # 重试后仍失败，最终计入一次失败
         assert metrics_of(executor).get_node_metrics(executor.get_name()).failed == 1
+
+class TestRetryDelay:
+    @pytest.mark.parametrize("mode", ["serial", "thread", "async"])
+    def test_delay_func_receives_fail_times_and_sleeps(
+        self, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """重试延迟函数应按失败次数调用，并在各模式下等待对应秒数。"""
+        calls: list[int] = []
+        sleeps: list[float] = []
+
+        def delay_func(fail_times: int) -> float:
+            calls.append(fail_times)
+            return float(fail_times)
+
+        if mode == "async":
+
+            async def fake_async_sleep(seconds: float) -> None:
+                sleeps.append(seconds)
+
+            monkeypatch.setattr(asyncio, "sleep", fake_async_sleep)
+            func: Any = _AsyncRetryTwiceThenSucceed()
+        else:
+            monkeypatch.setattr(time, "sleep", sleeps.append)
+            func = _RetryTwiceThenSucceed()
+
+        executor = _make_executor(func, max_retries=2, name="delay_test")
+        executor.set_delay_func(delay_func)
+        dispatch = TaskDispatch(executor, executor.func, max_workers=1)
+
+        _put(executor, 5)
+        _put_termination(executor)
+        _run_dispatch(dispatch, mode)
+
+        assert func.calls == 3
+        assert calls == [1, 2]
+        assert sleeps == [1.0, 2.0]
+
 
 class TestDispatchCoreBehavior:
     @pytest.mark.parametrize("mode", ["serial", "thread", "async"])

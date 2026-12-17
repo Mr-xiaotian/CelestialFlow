@@ -140,8 +140,9 @@ class TaskRetryEvent(Event):
     :param task: 原始任务数据
     :param task_repr: 任务的可读表示
     :param exception: 导致重试的异常
+    :param fail_times: 失败次数
+    :param delay_time: 本次重试前的等待秒数
     :param task_id: 任务输入事件 ID
-    :param retry_times: 已重试次数
     :param retry_id: 重试事件 ID
     """
 
@@ -149,8 +150,9 @@ class TaskRetryEvent(Event):
     task: Any
     task_repr: str
     exception: Exception
+    fail_times: int
+    delay_time: float
     task_id: int
-    retry_times: int
     retry_id: int
 
 

@@ -423,7 +423,7 @@ class TestSpliteUtils:
                 7,
                 17,
                 ts=7.5,
-                retry_times=2,
+                fail_times=2,
                 error_type="ValueError",
                 error_message="try failed",
             )
@@ -451,7 +451,7 @@ class TestSpliteUtils:
                 999,
                 1999,
                 ts=1.0,
-                retry_times=1,
+                fail_times=1,
                 error_type="ValueError",
                 error_message="boom",
             )

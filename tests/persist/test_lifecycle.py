@@ -138,6 +138,7 @@ class TestLifecyclePersistence:
                     "(retry_ok)",
                     ValueError("try 1"),
                     1,
+                    0.0,
                     1,
                     retry_id=11,
                 )
@@ -148,8 +149,9 @@ class TestLifecyclePersistence:
                     "retry_ok",
                     "(retry_ok)",
                     ValueError("try 2"),
-                    1,
                     2,
+                    0.0,
+                    1,
                     retry_id=12,
                 )
             )
@@ -165,14 +167,26 @@ class TestLifecyclePersistence:
             )
             observer.on_event(
                 TaskRetryEvent(
-                    "s2", "retry_fail", "(retry_fail)", ValueError("try 1"), 2, 1
-                    , retry_id=13
+                    "s2",
+                    "retry_fail",
+                    "(retry_fail)",
+                    ValueError("try 1"),
+                    1,
+                    0.0,
+                    2,
+                    retry_id=13,
                 )
             )
             observer.on_event(
                 TaskRetryEvent(
-                    "s2", "retry_fail", "(retry_fail)", ValueError("try 2"), 2, 2
-                    , retry_id=14
+                    "s2",
+                    "retry_fail",
+                    "(retry_fail)",
+                    ValueError("try 2"),
+                    2,
+                    0.0,
+                    2,
+                    retry_id=14,
                 )
             )
             observer.on_event(

@@ -274,7 +274,8 @@ class TestExtendedObserver:
 
         assert len(retries) == 1
         assert retries[0].node == "RetryTermination"
-        assert retries[0].retry_times == 1
+        assert retries[0].fail_times == 1
+        assert retries[0].delay_time == 0.0
         assert len(term_inputs) == 1
         assert term_inputs[0].node == "RetryTermination"
         assert len(merges) == 1
