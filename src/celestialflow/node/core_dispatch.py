@@ -127,17 +127,17 @@ class TaskDispatch[T, R, Y]:
             task: T = task_envelope.get_task()
 
             if self._task_node.skip_func is not None and self._task_node.skip_func(task):
-                self._task_node.handle_task_skip(task_envelope)
+                self._task_node.on_task_skip(task_envelope)
                 return
 
-            self._task_node.handle_task_start(task_envelope)
+            self._task_node.on_task_start(task_envelope)
             max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):
                 try:
                     start_perf = time.perf_counter()
                     result: R = self._call_sync(task)
-                    self._task_node.process_task_success(
+                    self._task_node.on_task_success(
                         task_envelope, result, start_perf
                     )
                     return
@@ -146,19 +146,19 @@ class TaskDispatch[T, R, Y]:
                         exception, self._task_node.retry_exceptions
                     ):
                         # 如果无重试机会或非可试异常, 则直接处理失败
-                        self._task_node.handle_task_fail(task_envelope, exception)
+                        self._task_node.on_task_fail(task_envelope, exception)
                         return
 
                     # 重试
                     delay_time = 0.0
                     if self._task_node.delay_func is not None:
                         delay_time = self._task_node.delay_func(fail_times)
-                    self._task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    self._task_node.on_task_retry(task_envelope, exception, fail_times, delay_time)
                     if delay_time > 0:
                         time.sleep(delay_time)
 
         except Exception as exception:
-            self._task_node.handle_task_fail(task_envelope, exception)
+            self._task_node.on_task_fail(task_envelope, exception)
 
     async def _async_worker(self, task_envelope: TaskEnvelope[T]) -> None:
         """
@@ -170,17 +170,17 @@ class TaskDispatch[T, R, Y]:
             task: T = task_envelope.get_task()
 
             if self._task_node.skip_func is not None and self._task_node.skip_func(task):
-                self._task_node.handle_task_skip(task_envelope)
+                self._task_node.on_task_skip(task_envelope)
                 return
 
-            self._task_node.handle_task_start(task_envelope)
+            self._task_node.on_task_start(task_envelope)
             max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):
                 try:
                     start_perf = time.perf_counter()
                     result: R = await self._call_async(task)
-                    self._task_node.process_task_success(
+                    self._task_node.on_task_success(
                         task_envelope, result, start_perf
                     )
                     return
@@ -188,19 +188,19 @@ class TaskDispatch[T, R, Y]:
                     if fail_times > max_retries or not isinstance(
                         exception, self._task_node.retry_exceptions
                     ):
-                        self._task_node.handle_task_fail(task_envelope, exception)
+                        self._task_node.on_task_fail(task_envelope, exception)
                         return
 
                     # 重试
                     delay_time = 0.0
                     if self._task_node.delay_func is not None:
                         delay_time = self._task_node.delay_func(fail_times)
-                    self._task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    self._task_node.on_task_retry(task_envelope, exception, fail_times, delay_time)
                     if delay_time > 0:
                         await asyncio.sleep(delay_time)
 
         except Exception as exception:
-            self._task_node.handle_task_fail(task_envelope, exception)
+            self._task_node.on_task_fail(task_envelope, exception)
 
     # ==== 调度 ====
     def dispatch_serial(self) -> None:

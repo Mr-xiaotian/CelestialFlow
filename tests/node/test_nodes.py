@@ -443,7 +443,7 @@ class TestTaskExecutor:
 
 
 class TestTaskSkip:
-    """覆盖 ``skip_func`` / ``handle_task_skip`` 的跳过行为。"""
+    """覆盖 ``skip_func`` / ``on_task_skip`` 的跳过行为。"""
 
     def test_no_skip_func_executes_all_tasks(self) -> None:
         """未配置 ``skip_func`` 时任何任务都不应被跳过。"""
@@ -568,7 +568,7 @@ class TestTaskSkip:
             TaskExecutor("SkipTwoArgs", add_one, skip_func=two_args)
 
     def test_skip_overridden_handler_receives_envelope(self) -> None:
-        """``handle_task_skip`` 可被覆写并拿到被跳过的任务。"""
+        """``on_task_skip`` 可被覆写并拿到被跳过的任务。"""
 
         class RecordingSkipExecutor(TaskExecutor[int, int]):
             def __init__(self) -> None:
@@ -580,9 +580,9 @@ class TestTaskSkip:
                 )
                 self.skipped: list[int] = []
 
-            def handle_task_skip(self, task_envelope: TaskEnvelope[int]) -> None:
+            def on_task_skip(self, task_envelope: TaskEnvelope[int]) -> None:
                 self.skipped.append(task_envelope.get_task())
-                super().handle_task_skip(task_envelope)
+                super().on_task_skip(task_envelope)
 
         executor = RecordingSkipExecutor()
         executor.run([-1, 1, -2])

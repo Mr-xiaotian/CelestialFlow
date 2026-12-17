@@ -402,7 +402,7 @@ class BaseTaskNode[T, R, Y]:
 
         # 持久化逻辑
         for source in remaining_sources:
-            self.handle_task_fail(source, UnconsumedError())
+            self.on_task_fail(source, UnconsumedError())
 
     def get_repr(self, task: T | R | Y) -> str:
         """
@@ -415,7 +415,7 @@ class BaseTaskNode[T, R, Y]:
 
     # ==== 结果处理 ====
 
-    def process_task_success(
+    def on_task_success(
         self, task_envelope: TaskEnvelope[T], result: R, start_perf: float
     ) -> None:
         """
@@ -427,7 +427,7 @@ class BaseTaskNode[T, R, Y]:
         """
         raise NotImplementedError
 
-    def handle_task_start(self, task_envelope: TaskEnvelope[T]) -> None:
+    def on_task_start(self, task_envelope: TaskEnvelope[T]) -> None:
         """
         记录任务开始执行：广播开始事件。
 
@@ -449,7 +449,7 @@ class BaseTaskNode[T, R, Y]:
             )
         )
 
-    def handle_task_fail(
+    def on_task_fail(
         self,
         task_envelope: TaskEnvelope[T],
         exception: Exception,
@@ -481,7 +481,7 @@ class BaseTaskNode[T, R, Y]:
             )
         )
 
-    def handle_task_skip(self, task_envelope: TaskEnvelope[T]) -> None:
+    def on_task_skip(self, task_envelope: TaskEnvelope[T]) -> None:
         """
         记录被跳过的任务：发布跳过事件并持久化跳过信息。
 
@@ -507,7 +507,7 @@ class BaseTaskNode[T, R, Y]:
             )
         )
 
-    def log_task_retry(
+    def on_task_retry(
         self,
         task_envelope: TaskEnvelope[T],
         exception: Exception,

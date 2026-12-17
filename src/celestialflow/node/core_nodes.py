@@ -29,7 +29,7 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
 
     # ==== 覆写方法 ====
 
-    def process_task_success(
+    def on_task_success(
         self, task_envelope: TaskEnvelope[T], result: R, start_perf: float
     ) -> None:
         """
@@ -96,7 +96,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
 
     # === 覆写方法 ===
 
-    def process_task_success(
+    def on_task_success(
         self,
         task_envelope: TaskEnvelope[T],
         result: Iterable[RItem],
@@ -165,7 +165,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
 
     # === 覆写方法 ===
 
-    def process_task_success(
+    def on_task_success(
         self,
         task_envelope: TaskEnvelope[T],
         result: dict[str, Y],
