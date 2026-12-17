@@ -11,13 +11,12 @@ from ..observer import (
     TaskSkipEvent,
     TaskSuccessEvent,
 )
-from ..runtime.util_types import ValueWrapper
 
 
 class PrintObserver(Observer):
     """基于标准输出的观察者，将任务执行进度通过 ``print`` 输出到控制台。
 
-    所有计数器均为线程安全的 ``ValueWrapper``，在 thread / async 执行模式下可安全调用。
+    所有计数器均在实例内部 ``Lock`` 保护下读写，在 thread / async 执行模式下可安全调用。
 
     注意：``total`` 统计所有进入当前节点的任务，包含外部注入与上游下发的任务。
     """
@@ -28,12 +27,12 @@ class PrintObserver(Observer):
 
         :param name: 输出前缀，用于区分不同节点的观察者
         """
-        lock = Lock()
+        self._lock = Lock()
 
-        self.total: ValueWrapper = ValueWrapper(0, lock)
-        self.succeeded: ValueWrapper = ValueWrapper(0, lock)
-        self.failed: ValueWrapper = ValueWrapper(0, lock)
-        self._skipped: ValueWrapper = ValueWrapper(0, lock)
+        self.total = 0
+        self.succeeded = 0
+        self.failed = 0
+        self._skipped = 0
 
         self._name: str = name
 
@@ -47,33 +46,39 @@ class PrintObserver(Observer):
         """
         match event:
             case NodeStartEvent():
-                print(f"[{self._name}] start total={self.total.get()}")
+                with self._lock:
+                    print(f"[{self._name}] start total={self.total}")
             case NodeEndEvent():
-                print(
-                    f"[{self._name}] finish "
-                    f"total={self.total.get()}, skipped={self._skipped.get()}, "
-                    f"succeeded={self.succeeded.get()}, failed={self.failed.get()}"
-                )
+                with self._lock:
+                    print(
+                        f"[{self._name}] finish "
+                        f"total={self.total}, skipped={self._skipped}, "
+                        f"succeeded={self.succeeded}, failed={self.failed}"
+                    )
             case TaskInputEvent():
-                self.total.add(1)
-                print(f"[{self._name}] total={self.total.get()}(+1)")
+                with self._lock:
+                    self.total += 1
+                    print(f"[{self._name}] total={self.total}(+1)")
             case TaskSkipEvent():
-                self._skipped.add(1)
-                print(
-                    f"[{self._name}] skipped={self._skipped.get()}(+1), "
-                    f"total={self.total.get()}"
-                )
+                with self._lock:
+                    self._skipped += 1
+                    print(
+                        f"[{self._name}] skipped={self._skipped}(+1), "
+                        f"total={self.total}"
+                    )
             case TaskSuccessEvent():
-                self.succeeded.add(1)
-                print(
-                    f"[{self._name}] succeeded={self.succeeded.get()}(+1), "
-                    f"total={self.total.get()}"
-                )
+                with self._lock:
+                    self.succeeded += 1
+                    print(
+                        f"[{self._name}] succeeded={self.succeeded}(+1), "
+                        f"total={self.total}"
+                    )
             case TaskFailEvent():
-                self.failed.add(1)
-                print(
-                    f"[{self._name}] failed={self.failed.get()}(+1), "
-                    f"total={self.total.get()}"
-                )
+                with self._lock:
+                    self.failed += 1
+                    print(
+                        f"[{self._name}] failed={self.failed}(+1), "
+                        f"total={self.total}"
+                    )
             case _:
                 pass

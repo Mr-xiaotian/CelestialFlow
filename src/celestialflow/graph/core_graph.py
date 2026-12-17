@@ -86,11 +86,10 @@ class TaskGraph:
         :param name: 任务图名称
         :param graph_mode: 图执行模式, 可选值为 'serial'（串行）、'thread'（线程）或 'async'（异步），默认 'serial'
         """
-        self._set_name(name)
+        self._init_state()
+        self.name = name
         self.set_graph_mode(graph_mode)
         self.set_ctree(LocalEventClient())
-
-        self._init_state()
 
     def _init_state(self) -> None:
         """
@@ -160,14 +159,6 @@ class TaskGraph:
 
     # ==== 配置 ====
 
-    def _set_name(self, name: str) -> None:
-        """
-        设置任务图名称。
-
-        :param name: 任务图名称
-        """
-        self.name = name
-
     def set_graph_mode(self, graph_mode: str) -> None:
         """
         设置图执行模式。
@@ -198,8 +189,6 @@ class TaskGraph:
         :param ctree_client: 事件客户端实例
         """
         self.ctree_client = ctree_client
-        if not hasattr(self, "node_dict"):
-            return
         for node in self.node_dict.values():
             node.set_ctree(ctree_client)
 

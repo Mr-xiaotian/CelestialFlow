@@ -17,7 +17,6 @@ from .util_types import TerminationIdPool, TerminationSignal
 class TaskInQueue[T]:
     """任务输入队列，聚合多个上游来源的任务和终止信号。"""
 
-    _out_name: str
     queue: Queue[TaskEnvelope[T] | TerminationSignal]
     source_names: list[str]
     _termination_dict: dict[str, int]
@@ -25,16 +24,13 @@ class TaskInQueue[T]:
     # ==== 初始化 ====
     def __init__(
         self,
-        out_name: str,
         maxsize: int = 0,
     ) -> None:
         """
         初始化任务入队
 
-        :param out_name: 当前节点唯一名称
         :param maxsize: 队列最大容量，默认为 0（无限制）
         """
-        self._out_name = out_name
         self.queue = Queue(maxsize=maxsize)
 
         self.source_names = []
@@ -83,7 +79,7 @@ class TaskInQueue[T]:
 
         这里只合并来自 source_names 的 termination，不处理：
         - input 注入的直接终止
-        - self._out_name 的 merge 后终止
+        - 本节点自身合并后的终止信号
 
         :return: 合并后的终止信号池
         :raises TerminationMergeError: 如果存在尚未收到终止信号的来源
@@ -178,21 +174,13 @@ class TaskInQueue[T]:
 class TaskOutQueue[T]:
     """任务输出队列，将任务广播到一个或多个下游队列通道。"""
 
-    _in_name: str
     _queues: dict[str, Queue[TaskEnvelope[T] | TerminationSignal]]  # name → queue
 
     # ==== 初始化 ====
-    def __init__(
-        self,
-        in_name: str,
-    ) -> None:
+    def __init__(self) -> None:
         """
         任务输出队列类，用于管理多个输出队列
-
-        :param in_name: 当前节点唯一名称，用于记录日志
         """
-        self._in_name = in_name
-
         self._queues = {}
 
     # ==== 入队 ====

@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum
-from threading import Lock
-from types import TracebackType
 from typing import Protocol
 
 
@@ -41,61 +39,6 @@ class TerminationIdPool:
         :param ids: 终止信号 ID 列表
         """
         self.ids = ids
-
-
-class NoOpContext:
-    """空上下文管理器，可用于禁用 with 逻辑"""
-
-    def __enter__(self) -> NoOpContext:
-        """进入空上下文"""
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """退出空上下文，忽略所有异常信息。
-
-        :param exc_type: 异常类型，未使用
-        :param exc_val: 异常值，未使用
-        :param exc_tb: 回溯信息，未使用
-        """
-        pass
-
-
-class ValueWrapper:
-    """线程内/单进程的计数器包装，默认自建线程锁，可显式关闭加锁。"""
-
-    value: int
-    _lock: Lock | NoOpContext
-
-    def __init__(self, value: int, lock: Lock | NoOpContext | None = None) -> None:
-        """
-        初始化值包装器。
-
-        :param value: 初始值
-        :param lock: 可选的线程锁，默认 None 表示自建一把锁；
-            传入已存在的 Lock 可让多个计数器共用同一把锁；
-            显式传入 NoOpContext 则关闭加锁（仅适用于单线程访问）
-        """
-        self.value = value
-        self._lock = lock if lock is not None else Lock()
-
-    def get_lock(self) -> Lock | NoOpContext:
-        """获取锁对象，关闭加锁时返回 NoOpContext"""
-        return self._lock
-
-    def add(self, value: int) -> None:
-        """增加值"""
-        with self.get_lock():
-            self.value += value
-
-    def get(self) -> int:
-        """获取当前值"""
-        with self.get_lock():
-            return self.value
 
 
 class NodeStatus(IntEnum):

@@ -370,14 +370,6 @@ class LifecycleInlet(BaseInlet):
     按记录类型决定。
     """
 
-    def send(self, record: LifecycleRecord) -> None:
-        """
-        将一条生命周期记录送入 spout 队列。
-
-        :param record: 生命周期记录
-        """
-        super().send(record)
-
 
 class LifecycleObserver(Observer):
     """任务生命周期观察者（门面）。

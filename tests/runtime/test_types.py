@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import threading
 from dataclasses import FrozenInstanceError
 
 from celestialflow.runtime.util_types import (
     CTreeEvent,
-    NoOpContext,
     NodeStatus,
     TerminationIdPool,
     TerminationSignal,
-    ValueWrapper,
 )
 
 
@@ -50,90 +47,6 @@ class TestUtilTypes:
         """单元素列表"""
         pool = TerminationIdPool([0])
         assert pool.ids == [0]
-
-    # ---- NoOpContext ----
-
-    def test_noop_context_with_statement(self):
-        """with 语句正常进出"""
-        ctx = NoOpContext()
-        with ctx as entered:
-            assert entered is ctx
-            # 内部代码正常执行
-            x = 1 + 1
-            assert x == 2
-        # 退出后无副作用，变量依然可访问
-        assert x == 2
-
-    def test_noop_context_exception_does_not_suppress(self):
-        """NoOpContext 不抑制异常"""
-        ctx = NoOpContext()
-        import pytest
-
-        with pytest.raises(ValueError, match="boom"):
-            with ctx:
-                raise ValueError("boom")
-
-    def test_noop_context_enter_exit_direct(self):
-        """直接调用 __enter__ / __exit__"""
-        ctx = NoOpContext()
-        assert ctx.__enter__() is ctx
-        # __exit__ 返回 None（不抑制异常）
-        result = ctx.__exit__(None, None, None)
-        assert result is None
-
-    # ---- ValueWrapper ----
-
-    def test_value_wrapper_basic_read_write(self):
-        """基本读写"""
-        v = ValueWrapper(10)
-        assert v.value == 10
-        v.value = 20
-        assert v.value == 20
-
-    def test_value_wrapper_with_lock(self):
-        """带锁的 ValueWrapper 读写行为一致"""
-        lock = threading.Lock()
-        v = ValueWrapper(5, lock=lock)
-        assert v.value == 5
-        v.value = 99
-        assert v.value == 99
-
-    def test_value_wrapper_with_lock_context_manager(self):
-        """带锁时通过 get_lock 进入上下文"""
-        lock = threading.Lock()
-        v = ValueWrapper(0, lock=lock)
-        with v.get_lock():
-            v.value += 1
-        assert v.value == 1
-
-    def test_value_wrapper_get_lock_returns_lock(self):
-        """传入 Lock 时 get_lock 返回 Lock 本身"""
-        lock = threading.Lock()
-        v = ValueWrapper(0, lock=lock)
-        assert v.get_lock() is lock
-
-    def test_value_wrapper_defaults_to_real_lock(self):
-        """不传 Lock 时 get_lock 返回自建的真实锁"""
-        v = ValueWrapper(0)
-        # 3.13 之前 threading.Lock 是工厂函数而非类型，不能直接用于 isinstance
-        assert isinstance(v.get_lock(), type(threading.Lock()))
-
-    def test_value_wrapper_default_locks_are_independent(self):
-        """每个 ValueWrapper 自建的锁互相独立，不跨实例共享"""
-        assert ValueWrapper(0).get_lock() is not ValueWrapper(0).get_lock()
-
-    def test_value_wrapper_accepts_noop_context_to_disable_locking(self):
-        """显式传入 NoOpContext 时 get_lock 返回该实例，读写不加锁"""
-        noop = NoOpContext()
-        v = ValueWrapper(0, lock=noop)
-        assert v.get_lock() is noop
-        v.add(3)
-        assert v.get() == 3
-
-    def test_value_wrapper_negative_value(self):
-        """负数值边界"""
-        v = ValueWrapper(-100)
-        assert v.value == -100
 
     # ---- NodeStatus ----
 

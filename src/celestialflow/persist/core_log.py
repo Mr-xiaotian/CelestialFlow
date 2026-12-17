@@ -93,14 +93,6 @@ class LogInlet(BaseInlet):
     将日志记录投递到绑定的 spout。
     """
 
-    def send(self, record: LogRecord) -> None:
-        """
-        将一条日志记录送入 spout 队列。
-
-        :param record: 日志记录
-        """
-        super().send(record)
-
 
 class LogObserver(Observer):
     """运行日志观察者（门面）。

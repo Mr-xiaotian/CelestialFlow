@@ -1,11 +1,11 @@
 # bench/bench_funnel_vs_lock.py
-"""对比 funnel（队列 + 单消费者）与加锁（``ValueWrapper``）两种共享状态同步机制。
+"""对比 funnel（队列 + 单消费者）与加锁（共享计数器）两种共享状态同步机制。
 
 两种机制解决的是同一个问题：多个生产者线程安全地更新同一份共享状态。
 本 bench 在相同负载下（生产者数量、总记录数、单条记录处理开销）对比：
 
-- ``lock``：生产者持锁直接更新 ``ValueWrapper``，写操作同步可见。
-- ``nolock``：``ValueWrapper`` 刻意不加锁的基线，用于量化锁本身的开销。
+- ``lock``：生产者持锁直接更新共享计数器，写操作同步可见。
+- ``nolock``：共享计数器刻意不加锁的基线，用于量化锁本身的开销。
 - ``sharded``：每个生产者独享一个无锁计数器，结束时汇总（仅适用于可聚合负载）。
 - ``funnel``：生产者只负责入队，由单个 spout 线程串行消费并更新状态（异步可见）。
 
@@ -42,7 +42,7 @@
   但受 GIL 限制，纯 CPU 负载的 ``total`` 仍接近。
 - 两者语义并不等价：funnel 由单消费者天然提供跨生产者 FIFO 次序，而加锁只保证单次
   更新的原子性，要拿到同样的“有序单写流”需要额外设计（如分片 + 归并）。
-- ``--readers`` 会同时争用 lock 的 ``ValueWrapper`` 锁与 funnel 的 ``PendingCounter`` 锁，
+- ``--readers`` 会同时争用 lock 共享计数器的锁与 funnel 的 ``PendingCounter`` 锁，
   用于观察读压力对写路径的干扰。
 """
 
@@ -63,7 +63,6 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from celestialflow.funnel import BaseInlet, BaseSpout
-from celestialflow.runtime.util_types import NoOpContext, ValueWrapper
 
 PENDING_SAMPLE_INTERVAL = 0.0005
 """采样队列积压的间隔（秒）。受平台定时器精度限制，peak_pending 是真实峰值下界。"""
@@ -144,6 +143,43 @@ class CountingSpout(BaseSpout):
         self.total += 1
 
 
+class SharedCounter:
+    """bench 内部共享计数器：是否加锁由构造参数决定。"""
+
+    def __init__(self, *, use_lock: bool) -> None:
+        """
+        初始化计数器。
+
+        :param use_lock: 是否为累加与读取挂载同一把线程锁
+        """
+        self.value = 0
+        self._lock = threading.Lock() if use_lock else None
+
+    def add(self, amount: int) -> None:
+        """
+        累加计数；启用加锁时在同一把锁内完成读改写。
+
+        :param amount: 增量
+        """
+        if self._lock is None:
+            self.value += amount
+            return
+        with self._lock:
+            self.value += amount
+
+    def get(self) -> int:
+        """
+        读取当前计数；启用加锁时先获取锁。
+
+        :return: 当前计数值
+        :rtype: int
+        """
+        if self._lock is None:
+            return self.value
+        with self._lock:
+            return self.value
+
+
 @dataclass(slots=True)
 class ScenarioResult:
     """单次场景运行的原始结果。"""
@@ -190,7 +226,7 @@ class ScenarioResult:
         return self.final_count == self.expected_count
 
 
-def run_value_wrapper_scenario(
+def run_lock_scenario(
     *,
     items: int,
     producers: int,
@@ -199,19 +235,17 @@ def run_value_wrapper_scenario(
     use_lock: bool,
 ) -> ScenarioResult:
     """
-    运行共享计数器场景：生产者直接更新 ``ValueWrapper``。
+    运行共享计数器场景：生产者直接更新 ``SharedCounter``。
 
     :param items: 总记录数
     :param producers: 生产者线程数
     :param readers: 读线程数，读线程在写阶段持续调用 ``get()``
     :param work_iters: 单条记录的模拟处理开销
-    :param use_lock: 是否为 ``ValueWrapper`` 挂载共享锁
+    :param use_lock: 是否为 ``SharedCounter`` 挂载共享锁
     :return: 本次运行结果
     :rtype: ScenarioResult
     """
-    counter = ValueWrapper(
-        value=0, lock=threading.Lock() if use_lock else NoOpContext()
-    )
+    counter = SharedCounter(use_lock=use_lock)
     chunks = split_evenly(items, producers)
     stop_readers = threading.Event()
     reader_ops = [0] * readers
@@ -283,7 +317,7 @@ def run_sharded_scenario(
     :rtype: ScenarioResult
     """
     chunks = split_evenly(items, producers)
-    counters = [ValueWrapper(value=0, lock=NoOpContext()) for _ in range(producers)]
+    counters = [SharedCounter(use_lock=False) for _ in range(producers)]
 
     def produce(index: int, count: int) -> None:
         counter = counters[index]
@@ -418,14 +452,14 @@ def build_scenarios(args: argparse.Namespace) -> dict[str, Any]:
     :rtype: dict[str, Any]
     """
     factories = {
-        "lock": lambda: run_value_wrapper_scenario(
+        "lock": lambda: run_lock_scenario(
             items=args.items,
             producers=args.producers,
             readers=args.readers,
             work_iters=args.work_iters,
             use_lock=True,
         ),
-        "nolock": lambda: run_value_wrapper_scenario(
+        "nolock": lambda: run_lock_scenario(
             items=args.items,
             producers=args.producers,
             readers=args.readers,
@@ -558,7 +592,7 @@ def parse_args() -> argparse.Namespace:
     :rtype: argparse.Namespace
     """
     parser = argparse.ArgumentParser(
-        description="Benchmark funnel (queue + single consumer) against locking (ValueWrapper)."
+        description="Benchmark funnel (queue + single consumer) against locking (shared counter)."
     )
     parser.add_argument(
         "--items", type=int, default=400_000, help="Total records/updates per run"

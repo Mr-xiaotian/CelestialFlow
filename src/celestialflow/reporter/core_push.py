@@ -221,14 +221,6 @@ class PushInlet(BaseInlet):
     将推送记录投递到绑定的 spout，具体推送目标由 :class:`PushSpout` 按记录类型决定。
     """
 
-    def send(self, record: PushRecord) -> None:
-        """
-        将一条推送记录送入 spout 队列。
-
-        :param record: 推送记录
-        """
-        super().send(record)
-
 
 class PushObserver(Observer):
     """上报推送观察者（门面）。

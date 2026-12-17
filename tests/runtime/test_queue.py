@@ -15,7 +15,7 @@ class TestTaskInQueue:
     @pytest.fixture
     def simple_queue(self):
         """构造一个无上游来源的简单输入队列。"""
-        return TaskInQueue(out_name="test")
+        return TaskInQueue()
 
     def test_put_and_get_task(self, simple_queue):
         """入队和出队任务信封"""
@@ -38,7 +38,7 @@ class TestTaskInQueue:
 
     def test_multi_source_termination_merge(self):
         """多上游终止信号合并"""
-        in_queue = TaskInQueue(out_name="sink")
+        in_queue = TaskInQueue()
         in_queue.add_source_name("src_a")
         in_queue.add_source_name("src_b")
 
@@ -59,7 +59,7 @@ class TestTaskInQueue:
 
     def test_drain_returns_remaining_tasks(self):
         """drain 应清空队列并返回所有任务"""
-        in_queue = TaskInQueue(out_name="test")
+        in_queue = TaskInQueue()
 
         env1 = TaskEnvelope("a", id=1)
         env2 = TaskEnvelope("b", id=2)
@@ -78,7 +78,7 @@ class TestTaskOutQueue:
         """put 应向所有输出队列广播"""
         q1 = queue.Queue()
         q2 = queue.Queue()
-        out_queue = TaskOutQueue(in_name="src")
+        out_queue = TaskOutQueue()
         out_queue.add_queue("a", q1)
         out_queue.add_queue("b", q2)
 
@@ -92,7 +92,7 @@ class TestTaskOutQueue:
         """put_target 只发送到指定队列"""
         q1 = queue.Queue()
         q2 = queue.Queue()
-        out_queue = TaskOutQueue(in_name="src")
+        out_queue = TaskOutQueue()
         out_queue.add_queue("a", q1)
         out_queue.add_queue("b", q2)
 
@@ -105,7 +105,7 @@ class TestTaskOutQueue:
     def test_add_queue(self):
         """动态添加输出队列"""
         q1 = queue.Queue()
-        out_queue = TaskOutQueue(in_name="src")
+        out_queue = TaskOutQueue()
         out_queue.add_queue("a", q1)
 
         q2 = queue.Queue()
@@ -120,7 +120,7 @@ class TestTaskOutQueue:
     def test_duplicate_queue_name_raises(self):
         """重复目标名称应报错"""
         q1 = queue.Queue()
-        out_queue = TaskOutQueue(in_name="src")
+        out_queue = TaskOutQueue()
         out_queue.add_queue("a", q1)
         with pytest.raises(DuplicateNodeError, match="duplicate queue target name"):
             out_queue.add_queue("a", queue.Queue())

@@ -264,9 +264,6 @@ class TaskDispatch[T, R, Y]:
 
         pending: set[asyncio.Task[None]] = set()
 
-        async def worker(envelope: TaskEnvelope[T]) -> None:
-            await self._async_worker(envelope)
-
         while True:
             envelope = await asyncio.to_thread(task_queue.get)
             if isinstance(envelope, TerminationIdPool):
@@ -279,7 +276,7 @@ class TaskDispatch[T, R, Y]:
                     return_when=asyncio.FIRST_COMPLETED,
                 )
 
-            task = asyncio.create_task(worker(envelope))
+            task = asyncio.create_task(self._async_worker(envelope))
             pending.add(task)
 
         if pending:

@@ -27,6 +27,6 @@ class TestPrintObserver:
         output = buffer.getvalue()
         assert "[PrintObserverTest] start" in output
         assert "[PrintObserverTest] finish" in output
-        assert observer.total.get() == 3
-        assert observer.succeeded.get() == 2
-        assert observer.failed.get() == 1
+        assert observer.total == 3
+        assert observer.succeeded == 2
+        assert observer.failed == 1

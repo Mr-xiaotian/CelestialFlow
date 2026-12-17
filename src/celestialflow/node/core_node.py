@@ -141,12 +141,9 @@ class BaseTaskNode[T, R, Y]:
             cast(BaseTaskNode[T, R, Y], self), self.func, self.max_workers
         )
         self.task_queue = TaskInQueue(
-            out_name=self.get_name(),
             maxsize=self.max_queue_size,
         )
-        self.yield_queue = TaskOutQueue(
-            in_name=self.get_name(),
-        )
+        self.yield_queue = TaskOutQueue()
         self.observers = ObserverHub()
         self.tickers = TickHub()
 
@@ -316,14 +313,6 @@ class BaseTaskNode[T, R, Y]:
         """
         return self.observers.find(MetricsObserver)
 
-    def _get_class_name(self) -> str:
-        """
-        获取当前节点类名
-
-        :return: 当前节点类名
-        """
-        return self.__class__.__name__
-
     def get_meta(self) -> dict[str, Any]:
         """
         获取节点的构建期元信息。
@@ -333,7 +322,7 @@ class BaseTaskNode[T, R, Y]:
         :return: 包含 ``class_name``、``execution_mode`` 与 ``max_workers`` 的字典
         """
         return {
-            "class_name": self._get_class_name(),
+            "class_name": self.__class__.__name__,
             "execution_mode": self.execution_mode,
             "max_workers": self.max_workers,
         }
