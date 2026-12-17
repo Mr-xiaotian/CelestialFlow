@@ -22,6 +22,7 @@ from celestialflow.observer import (
     TaskFailEvent,
     TaskInputEvent,
     TaskRetryEvent,
+    TaskStartEvent,
 )
 from celestialflow.persist import LifecycleObserver
 from celestialflow.observer import MetricsObserver
@@ -485,6 +486,62 @@ class TestRetryDelay:
         assert func.calls == 3
         assert calls == [1, 2]
         assert sleeps == [1.0, 2.0]
+
+
+class _StartRecorder(Observer):
+    """记录收到的 ``TaskStartEvent``。"""
+
+    def __init__(self) -> None:
+        """初始化开始事件列表。"""
+        self.starts: list[TaskStartEvent] = []
+
+    def on_event(self, event: Event) -> None:
+        """记录任务开始事件。"""
+        match event:
+            case TaskStartEvent():
+                self.starts.append(event)
+
+
+class TestTaskStartEvent:
+    @pytest.mark.parametrize("mode", ["serial", "thread", "async"])
+    def test_task_start_emitted_once_per_task(self, mode: str) -> None:
+        """三种调度模式均为每个任务发一次开始事件。"""
+        if mode == "async":
+
+            async def _run() -> None:
+                """执行异步调度并校验开始事件。"""
+                executor = _make_executor(_async_square)
+                observer = _StartRecorder()
+                executor.add_observer(observer)
+                dispatch = TaskDispatch(executor, executor.func, max_workers=2)
+                _put(executor, *range(4))
+                _put_termination(executor)
+                await dispatch.dispatch_async()
+
+                _assert_start_events(observer)
+
+            asyncio.run(_run())
+            return
+
+        executor = _make_executor(_square)
+        observer = _StartRecorder()
+        executor.add_observer(observer)
+        dispatch = TaskDispatch(executor, executor.func, max_workers=2)
+        _put(executor, *range(4))
+        _put_termination(executor)
+        if mode == "serial":
+            dispatch.dispatch_serial()
+        else:
+            dispatch.dispatch_thread()
+
+        _assert_start_events(observer)
+
+
+def _assert_start_events(observer: _StartRecorder) -> None:
+    """校验每个任务恰好有一条开始事件。"""
+    assert len(observer.starts) == 4
+    assert {event.task for event in observer.starts} == set(range(4))
+    assert all(event.node == "test" for event in observer.starts)
 
 
 class TestDispatchCoreBehavior:

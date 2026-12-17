@@ -129,6 +129,7 @@ class TaskDispatch[T, R, Y]:
                 self._task_node.handle_task_skip(task_envelope)
                 return
 
+            self._task_node.handle_task_start(task_envelope)
             max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):
@@ -171,6 +172,7 @@ class TaskDispatch[T, R, Y]:
                 self._task_node.handle_task_skip(task_envelope)
                 return
 
+            self._task_node.handle_task_start(task_envelope)
             max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):

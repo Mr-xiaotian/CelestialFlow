@@ -71,6 +71,27 @@ class TaskInputEvent(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class TaskStartEvent(Event):
+    """任务开始事件。
+
+    每个任务在真正开始执行时只发布一次；被跳过的任务不发布该事件，
+    重试也不会重复发布。
+
+    :param node: 节点名称
+    :param task: 原始任务数据
+    :param task_repr: 任务的可读表示
+    :param task_id: 任务输入事件 ID
+    :param start_time: 任务开始执行的时间（秒）
+    """
+
+    node: str
+    task: Any
+    task_repr: str
+    task_id: int
+    start_time: float
+
+
+@dataclass(frozen=True, slots=True)
 class TaskSuccessEvent(Event):
     """任务成功事件。
 

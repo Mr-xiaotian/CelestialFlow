@@ -21,6 +21,7 @@ from celestialflow.observer import (
     TaskInputEvent,
     TaskRetryEvent,
     TaskSkipEvent,
+    TaskStartEvent,
     TaskSuccessEvent,
     TerminationInputEvent,
     TerminationMergeEvent,
@@ -126,6 +127,39 @@ class TestExecutorObserver:
         assert success.node == "SuccessPayload"
         assert success.task_id != success.success_id
         assert success.success_id > success.task_id
+
+    def test_task_start_event_carries_payload_and_precedes_success(self):
+        """任务开始事件携带任务、输入 ID 与开始时间，并先于成功事件发出"""
+        observer = RecordingObserver()
+        executor = TaskExecutor("StartPayload", double, execution_mode="serial")
+        executor.add_observer(observer)
+        executor.run([21])
+
+        start = _only(observer.events, TaskStartEvent)[0]
+        input_event = _only(observer.events, TaskInputEvent)[0]
+        success = _only(observer.events, TaskSuccessEvent)[0]
+        assert start.task == 21
+        assert start.task_repr == "(21)"
+        assert start.node == "StartPayload"
+        assert start.task_id == input_event.input_id == success.task_id
+        assert start.start_time > 0
+        assert observer.events.index(input_event) < observer.events.index(start)
+        assert observer.events.index(start) < observer.events.index(success)
+
+    def test_skipped_task_does_not_emit_start_event(self):
+        """被跳过的任务不发出开始事件"""
+        observer = RecordingObserver()
+        executor = TaskExecutor(
+            "SkipStart",
+            add_one,
+            execution_mode="serial",
+            skip_func=lambda x: x == 0,
+        )
+        executor.add_observer(observer)
+        executor.run([0, 1, 2])
+
+        assert len(_only(observer.events, TaskSkipEvent)) == 1
+        assert len(_only(observer.events, TaskStartEvent)) == 2
 
 
     def test_observer_with_errors(self):
@@ -254,6 +288,7 @@ class TestExtendedObserver:
         term_inputs = _only(observer.events, TerminationInputEvent)
         merges = _only(observer.events, TerminationMergeEvent)
 
+        assert len(_only(observer.events, TaskStartEvent)) == 1
         assert len(retries) == 1
         assert retries[0].node == "RetryTermination"
         assert retries[0].fail_times == 1

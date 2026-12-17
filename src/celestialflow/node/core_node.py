@@ -19,6 +19,7 @@ from ..observer import (
     TaskInputEvent,
     TaskRetryEvent,
     TaskSkipEvent,
+    TaskStartEvent,
     TerminationInputEvent,
 )
 from ..persist import LifecycleObserver
@@ -422,6 +423,28 @@ class BaseTaskNode[T, R, Y]:
         :param start_perf: 任务开始时间
         """
         raise NotImplementedError
+
+    def handle_task_start(self, task_envelope: TaskEnvelope[T]) -> None:
+        """
+        记录任务开始执行：广播开始事件。
+
+        每个任务在真正开始执行时只广播一次；被跳过的任务不广播，重试也不会重复广播。
+        调用方需在跳过判定之后、进入执行/重试循环之前调用。
+
+        :param task_envelope: 开始执行的任务
+        """
+        task = task_envelope.get_task()
+        task_id = task_envelope.get_id()
+
+        self.observers.on_event(
+            TaskStartEvent(
+                node=self.get_name(),
+                task=task,
+                task_repr=self.get_repr(task),
+                task_id=task_id,
+                start_time=time.time(),
+            )
+        )
 
     def handle_task_fail(
         self,
