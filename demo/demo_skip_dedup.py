@@ -21,15 +21,6 @@ from typing import Any
 from demo_utils import no_op
 
 from celestialflow import PrintObserver, TaskExecutor, TaskGraph, TaskSplitter
-from celestialflow.observer import MetricsObserver
-
-
-def _metrics_of(target: Any) -> MetricsObserver:
-    """取回运行对象 hub 上的指标观察者（图/节点自身不再持有 ``metrics`` 字段）。"""
-    metrics = target.observers.find(MetricsObserver)
-    if metrics is None:
-        raise RuntimeError("metrics observer not found on hub")
-    return metrics
 
 
 # ==== 去重判定器 ====
@@ -91,7 +82,9 @@ def demo_skip_dedup_executor() -> None:
 
     executor.run(tasks)
 
-    metrics = _metrics_of(executor).get_node_metrics(executor.get_name())
+    metrics_view = executor.get_metrics()
+    assert metrics_view is not None
+    metrics = metrics_view.get_node_metrics(executor.get_name())
     assert metrics is not None
     unique = sorted(task for task, _ in executor.get_success_pairs())
     print(
@@ -173,8 +166,10 @@ def demo_skip_dedup_graph() -> None:
     graph.run({"Generator": [1, 2, 3]})
 
     print("\n[graph] 各节点计数:")
+    metrics_view = graph.get_metrics()
+    assert metrics_view is not None
     for name in ["Generator", "Dedup", "Sink"]:
-        metrics = _metrics_of(graph).get_node_metrics(name)
+        metrics = metrics_view.get_node_metrics(name)
         assert metrics is not None
         print(
             f"  {name:<10} input={metrics.input_total:<4} "

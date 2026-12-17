@@ -147,6 +147,24 @@ class TestTaskGraphBasic:
         assert metrics_of(graph).get_node_metrics(node1.get_name()).succeeded == 3
         assert metrics_of(graph).get_node_metrics(node2.get_name()).succeeded == 3
 
+    def test_get_metrics_returns_view_after_run(self):
+        """运行前 get_metrics 为 None；运行后图与节点均可经只读视图读取指标。"""
+        node1 = TaskExecutor("s1", add_one, execution_mode="serial")
+        graph = TaskGraph("test_get_metrics_returns_view")
+        graph.set_nodes(nodes=[node1])
+        assert graph.get_metrics() is None
+
+        graph.run({"s1": [1, 2]})
+
+        metrics = graph.get_metrics()
+        assert metrics is not None
+        node_metrics = metrics.get_node_metrics("s1")
+        assert node_metrics is not None
+        assert node_metrics.succeeded == 2
+
+        # 图调度下节点经嵌套图级 hub 拿到的是同一个图级视图
+        assert node1.get_metrics() is metrics
+
     def test_run_accepts_mapping_of_iterables(self):
         """run 接受任意只读映射与一次性可迭代对象，不必是 dict 与 list。"""
         node1 = TaskExecutor("s1", add_one, execution_mode="serial")

@@ -409,6 +409,19 @@ class TestTaskExecutor:
         assert executor.get_name() == "AddOneSummary"
         assert executor.execution_mode == "serial"
 
+    def test_get_metrics_returns_view_after_run(self) -> None:
+        """运行前 get_metrics 为 None，运行后返回可读的指标视图。"""
+        executor = TaskExecutor("MetricsAccess", add_one, execution_mode="serial")
+        assert executor.get_metrics() is None
+
+        executor.run([1, 2])
+
+        metrics = executor.get_metrics()
+        assert metrics is not None
+        node_metrics = metrics.get_node_metrics("MetricsAccess")
+        assert node_metrics is not None
+        assert node_metrics.succeeded == 2
+
     def test_fanout_downstream_records_result_as_input(self) -> None:
         """普通 executor 扇出时，下游的输入应记录上游的结果，而非上游的输入。"""
 

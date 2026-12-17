@@ -8,25 +8,25 @@ from typing import Any
 import pytest
 from dotenv import load_dotenv
 
-from celestialflow.observer import MetricsObserver
 from celestialflow.persist import LifecycleObserver
+from celestialflow.runtime.util_types import MetricsView
 
 load_dotenv()
 
 
-def metrics_of(node: Any) -> MetricsObserver:
+def metrics_of(target: Any) -> MetricsView:
     """
-    取回独立运行节点 hub 上的指标观察者。
+    取回运行对象的指标只读视图。
 
-    节点自身不再持有 ``metrics`` 字段；指标观察者由运行入口注册到 ``node.observers``
-    或其嵌套的图级 hub 上，这里通过 hub 的查找接口取回，供断言读取。
+    经目标对象（任务节点或任务图）的 :meth:`get_metrics` 取回指标视图，供断言读取；
+    未注册指标观察者时抛出 ``AssertionError``。
 
-    :param node: 已运行的任务节点
-    :return: 该节点 hub 上的指标观察者
+    :param target: 已运行的任务节点或任务图
+    :return: 目标对象上的指标只读视图
     """
-    metrics = node.observers.find(MetricsObserver)
+    metrics = target.get_metrics()
     if metrics is None:
-        raise AssertionError("metrics observer not registered on node hub")
+        raise AssertionError("metrics observer not registered on target")
     return metrics
 
 

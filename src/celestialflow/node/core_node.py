@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from ..assembly import run_local_resources
 from ..observer import (
+    MetricsObserver,
     NodeEndEvent,
     NodeStartEvent,
     Observer,
@@ -42,6 +43,7 @@ from ..runtime.util_format import format_repr
 from ..runtime.util_log_level import DEFAULT_LOG_LEVEL
 from ..runtime.util_types import (
     CTreeEvent,
+    MetricsView,
     TerminationSignal,
 )
 from ..ticker import DEFAULT_TICK_INTERVAL, Ticker, TickHub
@@ -299,6 +301,19 @@ class BaseTaskNode[T, R, Y]:
         :return: 当前节点/管理器名称
         """
         return self._name
+
+    def get_metrics(self) -> MetricsView | None:
+        """
+        获取当前指标只读视图。
+
+        独立运行时返回节点自身的指标视图；参与图调度时，指标观察者注册在图级
+        hub 上且图级 hub 已注入本节点，因此返回图级视图，可用节点名读取图中各
+        节点的指标。运行开始后可用，包括运行期间的实时查询；尚未开始运行时
+        返回 ``None``。
+
+        :return: 指标只读视图；尚未开始运行时为 ``None``
+        """
+        return self.observers.find(MetricsObserver)
 
     def _get_class_name(self) -> str:
         """

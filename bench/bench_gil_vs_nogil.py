@@ -101,16 +101,6 @@ def build_chain_graph(
     return graph, node3
 
 
-def metrics_of(target: Any):
-    """取回运行对象 hub 上的指标观察者（图/节点自身不再持有 ``metrics`` 字段）。"""
-    from celestialflow.observer import MetricsObserver
-
-    metrics = target.observers.find(MetricsObserver)
-    if metrics is None:
-        raise RuntimeError("metrics observer not found on hub")
-    return metrics
-
-
 def measure_executor(
     name: str,
     execution_mode: str,
@@ -122,7 +112,10 @@ def measure_executor(
     start = time.perf_counter()
     executor.run(items)
     seconds = time.perf_counter() - start
-    node_metrics = metrics_of(executor).get_node_metrics(executor.get_name())
+    metrics_view = executor.get_metrics()
+    if metrics_view is None:
+        raise RuntimeError("metrics view not found on executor")
+    node_metrics = metrics_view.get_node_metrics(executor.get_name())
     success_count = node_metrics.succeeded if node_metrics is not None else 0
     if success_count != len(items):
         raise RuntimeError(
@@ -148,7 +141,10 @@ def measure_graph(
     start = time.perf_counter()
     graph.run({f"{name}_node_1": items})
     seconds = time.perf_counter() - start
-    node_metrics = metrics_of(graph).get_node_metrics(sink_node.get_name())
+    metrics_view = graph.get_metrics()
+    if metrics_view is None:
+        raise RuntimeError("metrics view not found on graph")
+    node_metrics = metrics_view.get_node_metrics(sink_node.get_name())
     success_count = node_metrics.succeeded if node_metrics is not None else 0
     if success_count != len(items):
         raise RuntimeError(

@@ -14,6 +14,7 @@ from ..node.util_types import AnyTaskNode
 from ..observer import (
     GraphEndEvent,
     GraphStartEvent,
+    MetricsObserver,
     Observer,
     ObserverHub,
 )
@@ -31,6 +32,7 @@ from ..runtime.util_errors import (
 from ..runtime.util_event import EventClient, LocalEventClient
 from ..runtime.util_format import cluster_by_value_sorted
 from ..runtime.util_log_level import DEFAULT_LOG_LEVEL
+from ..runtime.util_types import MetricsView
 from ..ticker import DEFAULT_TICK_INTERVAL, Ticker, TickHub
 from .util_order_graph import OrderGraph, compute_node_levels, is_dag, source_nodes
 
@@ -726,6 +728,17 @@ class TaskGraph:
         :return: 图级观察者 hub
         """
         return self.observers
+
+    def get_metrics(self) -> MetricsView | None:
+        """
+        获取图级指标只读视图。
+
+        图开始运行后，装配层会在图级 hub 注册指标观察者并汇总所有节点的事件；
+        运行期间与运行结束后都可读取，尚未开始运行时返回 ``None``。
+
+        :return: 指标只读视图；尚未开始运行时为 ``None``
+        """
+        return self.observers.find(MetricsObserver)
 
     # ==== 注入接口 ====
 
