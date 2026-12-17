@@ -1,12 +1,11 @@
 import io
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 
 import pytest
 
 from celestialflow import (
     Observer,
     ObserverHub,
-    PrintObserver,
     TaskChain,
     TaskExecutor,
     TaskGraph,
@@ -15,6 +14,7 @@ from celestialflow.observer import (
     Event,
     GraphEndEvent,
     GraphStartEvent,
+    MetricsObserver,
     NodeEndEvent,
     NodeStartEvent,
     TaskFailEvent,
@@ -127,24 +127,6 @@ class TestExecutorObserver:
         assert success.task_id != success.success_id
         assert success.success_id > success.task_id
 
-    def test_print_observer(self):
-        """内置 PrintObserver 输出生命周期日志，且任务总数不重复累加"""
-        observer = PrintObserver("PrintObserverTest")
-        executor = TaskExecutor(
-            "PrintObserverTest", raise_on_negative, execution_mode="serial"
-        )
-        executor.add_observer(observer)
-
-        buffer = io.StringIO()
-        with redirect_stdout(buffer):
-            executor.run([1, -1, 2])
-
-        output = buffer.getvalue()
-        assert "[PrintObserverTest] start" in output
-        assert "[PrintObserverTest] finish" in output
-        assert observer.total.get() == 3
-        assert observer.succeeded.get() == 2
-        assert observer.failed.get() == 1
 
     def test_observer_with_errors(self):
         """observer 收到失败事件"""
@@ -391,7 +373,7 @@ class TestObserverHub:
         hub = ObserverHub()
         hub.add_observer(RecordingObserver())
 
-        assert hub.find(PrintObserver) is None
+        assert hub.find(MetricsObserver) is None
 
     def test_find_recurses_into_nested_hub(self):
         """find 会递归进入嵌套 hub"""

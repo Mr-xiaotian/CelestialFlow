@@ -5,6 +5,7 @@
 """
 
 from .benchmark.util_benchmark import benchmark_executor, benchmark_graph
+from .display import PrintObserver
 from .funnel import BaseInlet, BaseSpout
 from .graph import (
     TaskChain,
@@ -20,7 +21,7 @@ from .node import (
     TaskRouter,
     TaskSplitter,
 )
-from .observer import Observer, ObserverHub, PrintObserver
+from .observer import Observer, ObserverHub
 from .persist.util_sqlite import load_tasks_grouped_by_node
 from .runtime import ReportConfig
 from .runtime.util_format import format_table

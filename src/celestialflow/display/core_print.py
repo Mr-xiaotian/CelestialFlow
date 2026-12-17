@@ -1,17 +1,17 @@
-# observer/core_print.py
+# display/core_print.py
 from threading import Lock
 
-from ..runtime.util_types import ValueWrapper
-from .core_event import (
+from ..observer import (
     Event,
     NodeEndEvent,
     NodeStartEvent,
+    Observer,
     TaskFailEvent,
     TaskInputEvent,
     TaskSkipEvent,
     TaskSuccessEvent,
 )
-from .core_observer import Observer
+from ..runtime.util_types import ValueWrapper
 
 
 class PrintObserver(Observer):
