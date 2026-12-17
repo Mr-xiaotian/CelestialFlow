@@ -57,6 +57,12 @@ class PrintObserver(Observer):
             case TaskInputEvent():
                 self.total.add(1)
                 print(f"[{self._name}] total={self.total.get()}(+1)")
+            case TaskSkipEvent():
+                self._skipped.add(1)
+                print(
+                    f"[{self._name}] skipped={self._skipped.get()}(+1), "
+                    f"total={self.total.get()}"
+                )
             case TaskSuccessEvent():
                 self.succeeded.add(1)
                 print(
@@ -67,12 +73,6 @@ class PrintObserver(Observer):
                 self.failed.add(1)
                 print(
                     f"[{self._name}] failed={self.failed.get()}(+1), "
-                    f"total={self.total.get()}"
-                )
-            case TaskSkipEvent():
-                self._skipped.add(1)
-                print(
-                    f"[{self._name}] skipped={self._skipped.get()}(+1), "
                     f"total={self.total.get()}"
                 )
             case _:

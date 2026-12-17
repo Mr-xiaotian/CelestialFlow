@@ -411,9 +411,9 @@ class LifecycleObserver(Observer):
         接收并处理观测事件，按事件类型写入生命周期记录。
 
         - ``TaskInputEvent``：写入一条 pending 状态，表示任务已进入某个 node；
+        - ``TaskSkipEvent``：将 pending 状态晋升为 skipped；
         - ``TaskSuccessEvent``：将 pending 状态晋升为 success 并写入结果；
         - ``TaskFailEvent``：将 pending 状态晋升为 failed，并绑定最终的 error_id；
-        - ``TaskSkipEvent``：将 pending 状态晋升为 skipped；
         - ``TaskRetryEvent``：更新 pending 状态的重试次数与最近一次失败信息。
         - ``TerminationInputEvent`` / ``TerminationMergeEvent``：仅写入事件账本。
 
@@ -428,6 +428,15 @@ class LifecycleObserver(Observer):
                         node=event.node,
                         task=to_persisted_payload(event.task),
                         parent_ids=event.parent_ids,
+                    )
+                )
+            case TaskSkipEvent():
+                self._inlet.send(
+                    PromoteSkippedRecord(
+                        input_event_id=event.task_id,
+                        skip_id=event.skip_id,
+                        ts=datetime.now().timestamp(),
+                        node=event.node,
                     )
                 )
             case TaskSuccessEvent():
@@ -450,15 +459,6 @@ class LifecycleObserver(Observer):
                         node=event.node,
                         error_type=type(error).__name__,
                         error_message=str(error),
-                    )
-                )
-            case TaskSkipEvent():
-                self._inlet.send(
-                    PromoteSkippedRecord(
-                        input_event_id=event.task_id,
-                        skip_id=event.skip_id,
-                        ts=datetime.now().timestamp(),
-                        node=event.node,
                     )
                 )
             case TaskRetryEvent():

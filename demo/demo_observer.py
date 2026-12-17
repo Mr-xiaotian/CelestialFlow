@@ -46,7 +46,7 @@ class TaskProgress(Observer):
                 if self._bar is not None:
                     self._bar.total += 1
                     self._bar.refresh()
-            case TaskSuccessEvent() | TaskFailEvent() | TaskSkipEvent():
+            case TaskSkipEvent() | TaskSuccessEvent() | TaskFailEvent():
                 self._advance(1)
 
     def _advance(self, count: int) -> None:

@@ -23,9 +23,9 @@ class MetricsObserver(Observer):
     持有任务图中每个节点的计数、状态与运行起始时间，并作为观察者从事件中写入：
 
     - 节点生命周期：``NodeStartEvent`` / ``NodeEndEvent`` 维护节点状态；
-    - 任务事件：``TaskInputEvent`` 区分外部注入与上游投递，``TaskStartEvent`` 按
-      ``task_id`` 登记执行中的任务，``TaskSuccessEvent`` / ``TaskFailEvent`` 结束对应任务的
-      执行中状态并累加对应计数，``TaskSkipEvent`` 累加跳过计数。
+    - 任务事件：``TaskInputEvent`` 区分外部注入与上游投递，``TaskSkipEvent`` 累加
+      跳过计数，``TaskStartEvent`` 按 ``task_id`` 登记执行中的任务，
+      ``TaskSuccessEvent`` / ``TaskFailEvent`` 结束对应任务的执行中状态并累加对应计数。
 
     存储格随首个事件按需建立，边计数亦由实际任务流向增量写入，因此不依赖建图期的
     结构事件；上游投递会同时写入接收方的上游计数与来源方的下游计数，无需在节点间
@@ -117,9 +117,9 @@ class MetricsObserver(Observer):
         - ``NodeStartEvent`` / ``NodeEndEvent``：维护节点状态与起止时间；
         - ``TaskInputEvent``：外部注入只增加接收方的外部输入计数；上游投递同时增加
           接收方的上游计数与来源方的下游计数；
+        - ``TaskSkipEvent``：累加跳过计数；
         - ``TaskStartEvent``：按 ``task_id`` 登记执行中的任务；
-        - ``TaskSuccessEvent`` / ``TaskFailEvent``：结束对应任务的执行中状态并累加对应计数；
-        - ``TaskSkipEvent``：累加跳过计数。
+        - ``TaskSuccessEvent`` / ``TaskFailEvent``：结束对应任务的执行中状态并累加对应计数。
 
         :param event: 任意观测事件
         """
