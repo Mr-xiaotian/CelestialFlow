@@ -11,7 +11,7 @@ class MockSpout(BaseSpout):
         super().__init__()
         self.received = []
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         """记录消费到的输入数据。"""
         self.received.append(record)
 

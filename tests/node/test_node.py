@@ -133,10 +133,10 @@ class TestBaseTaskNodeStartErrors:
         def crash_prepare() -> None:
             raise ValueError("prepare failed")
 
-        monkeypatch.setattr(node, "_prepare_start", crash_prepare)
+        monkeypatch.setattr(node, "prepare_start", crash_prepare)
         monkeypatch.setattr(
             node,
-            "_finish_start",
+            "finish_start",
             lambda _start_perf: [RuntimeError("finish failed")],
         )
 
@@ -157,10 +157,10 @@ class TestBaseTaskNodeStartErrors:
         def crash_prepare() -> None:
             raise ValueError("prepare failed")
 
-        monkeypatch.setattr(node, "_prepare_start", crash_prepare)
+        monkeypatch.setattr(node, "prepare_start", crash_prepare)
         monkeypatch.setattr(
             node,
-            "_finish_start",
+            "finish_start",
             lambda _start_perf: [RuntimeError("finish failed")],
         )
 

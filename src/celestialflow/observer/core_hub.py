@@ -19,7 +19,7 @@ class ObserverHub(Observer):
     两种情况下都不会中断其余观察者的分发，也不会逃逸到框架执行路径。
 
     观察者列表采用写时复制（copy-on-write）：写入方在 :attr:`_write_lock` 保护下
-    用新的不可变元组整体替换 :attr:`_observers`，读路径（:meth:`_snapshot`）直接
+    用新的不可变元组整体替换 :attr:`_observers`，读路径（:meth:`snapshot`）直接
     返回当前引用，不加锁也不拷贝。由于元组不可变、且 CPython 对属性的读取与替换
     不会撕裂，读到的永远是某个完整版本的快照，迭代期间也无需担心并发修改。
     """
@@ -42,7 +42,7 @@ class ObserverHub(Observer):
         with self._write_lock:
             self._observers = (*self._observers, observer)
 
-    def _snapshot(self) -> tuple[Observer, ...]:
+    def snapshot(self) -> tuple[Observer, ...]:
         """
         返回当前观察者元组。
 
@@ -78,7 +78,7 @@ class ObserverHub(Observer):
                     "into a hub that already (directly or transitively) contains it"
                 )
             stack.extend(
-                child for child in hub._snapshot() if isinstance(child, ObserverHub)
+                child for child in hub.snapshot() if isinstance(child, ObserverHub)
             )
 
     # ==== 生命周期 ====
@@ -91,7 +91,7 @@ class ObserverHub(Observer):
         """
         started: list[Observer] = []
         try:
-            for observer in self._snapshot():
+            for observer in self.snapshot():
                 observer.start()
                 started.append(observer)
         except Exception:
@@ -107,7 +107,7 @@ class ObserverHub(Observer):
         若存在异常则汇总为 :class:`ExceptionGroup` 抛出。
         """
         exceptions: list[Exception] = []
-        for observer in reversed(self._snapshot()):
+        for observer in reversed(self.snapshot()):
             try:
                 observer.stop()
             except Exception as exception:
@@ -128,7 +128,7 @@ class ObserverHub(Observer):
         :param observer_type: 期望的观察者类型
         :return: 第一个匹配的观察者；未找到时返回 ``None``
         """
-        observers = self._snapshot()
+        observers = self.snapshot()
 
         for observer in observers:
             if isinstance(observer, observer_type):
@@ -156,7 +156,7 @@ class ObserverHub(Observer):
 
         :param event: 待转发的观测事件
         """
-        for observer in self._snapshot():
+        for observer in self.snapshot():
             try:
                 observer.on_event(event)
             except Exception as exception:

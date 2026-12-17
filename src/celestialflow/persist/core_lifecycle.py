@@ -165,7 +165,7 @@ class LifecycleSpout(BaseSpout):
 
         self.db_path: Path | None = None
 
-        self._conn: sqlite3.Connection | None = None
+        self.conn: sqlite3.Connection | None = None
 
     def _before_start(self) -> None:
         """创建 lifecycle 目录并打开 sqlite 文件。"""
@@ -177,23 +177,23 @@ class LifecycleSpout(BaseSpout):
             f"./lifecycles/{date_str}/flow_lifecycle({time_str}).sqlite3"
         )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = connect_db(self.db_path)
+        self.conn = connect_db(self.db_path)
 
-    def _handle_record(self, record: LifecycleRecord) -> None:
+    def handle_record(self, record: LifecycleRecord) -> None:
         """
         处理单条 lifecycle 记录并写入 sqlite。
 
         :param record: 生命周期记录
         :raises InitializationError: 数据库尚未初始化
         """
-        if self._conn is None:
+        if self.conn is None:
             raise InitializationError("lifecycle database is not initialized")
 
         changed = False
         match record:
             case InsertRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.input_event_id,
                         "event_type": CTreeEvent.TASK_INPUT,
@@ -202,14 +202,14 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.input_event_id,
                     record.parent_ids,
                 )
                 # 新任务进入某个 node，写入一条 pending 状态。
                 changed = (
                     insert_record(
-                        self._conn,
+                        self.conn,
                         {
                             "input_event_id": record.input_event_id,
                             "current_event_id": record.input_event_id,
@@ -223,7 +223,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case PromoteSuccessRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.success_id,
                         "ts": record.ts,
@@ -232,14 +232,14 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.success_id,
                     (record.input_event_id,),
                 )
                 # 任务成功时，将 pending 状态晋升为 success 并写入结果。
                 changed = (
                     promote_record_to_success_by_input_event_id(
-                        self._conn,
+                        self.conn,
                         record.input_event_id,
                         record.success_id,
                         record.result,
@@ -249,7 +249,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case PromoteFailedRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.error_id,
                         "ts": record.ts,
@@ -258,14 +258,14 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.error_id,
                     (record.input_event_id,),
                 )
                 # 任务最终失败时，将 pending 状态晋升为 failed 并补齐错误信息。
                 changed = (
                     promote_record_to_failed_by_input_event_id(
-                        self._conn,
+                        self.conn,
                         record.input_event_id,
                         record.error_id,
                         ts=record.ts,
@@ -276,7 +276,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case UpdateRetryRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.retry_id,
                         "ts": record.ts,
@@ -285,14 +285,14 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.retry_id,
                     (record.input_event_id,),
                 )
                 # 任务重试时，更新 pending 状态的重试次数与最近一次错误信息。
                 changed = (
                     update_retry_by_input_event_id(
-                        self._conn,
+                        self.conn,
                         record.input_event_id,
                         record.retry_id,
                         ts=record.ts,
@@ -304,7 +304,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case PromoteSkippedRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.skip_id,
                         "ts": record.ts,
@@ -313,14 +313,14 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.skip_id,
                     (record.input_event_id,),
                 )
                 # 任务被跳过时，将 pending 状态晋升为 skipped 并切换到跳过事件 ID。
                 changed = (
                     promote_record_to_skipped_by_input_event_id(
-                        self._conn,
+                        self.conn,
                         record.input_event_id,
                         record.skip_id,
                         ts=record.ts,
@@ -329,7 +329,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case InsertTerminationInputRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.termination_id,
                         "ts": record.ts,
@@ -339,7 +339,7 @@ class LifecycleSpout(BaseSpout):
                 )
             case InsertTerminationMergeRecord():
                 changed = insert_event(
-                    self._conn,
+                    self.conn,
                     {
                         "event_id": record.termination_id,
                         "ts": record.ts,
@@ -348,19 +348,19 @@ class LifecycleSpout(BaseSpout):
                     },
                 )
                 _ = insert_event_parents(
-                    self._conn,
+                    self.conn,
                     record.termination_id,
                     record.parent_ids,
                 )
         if changed:
-            self._conn.commit()
+            self.conn.commit()
 
     def _after_stop(self) -> None:
         """关闭 sqlite 连接，确保剩余事务落盘。"""
-        if self._conn:
-            self._conn.commit()
-            self._conn.close()
-            self._conn = None
+        if self.conn:
+            self.conn.commit()
+            self.conn.close()
+            self.conn = None
 
 
 class LifecycleInlet(BaseInlet):

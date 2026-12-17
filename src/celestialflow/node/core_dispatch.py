@@ -39,9 +39,9 @@ class TaskDispatch[T, R, Y]:
         :param func: 任务函数
         :param max_workers: 工作线程数量限制
         """
-        self.task_node = task_node
-        self.func = func
-        self.max_workers = max_workers
+        self._task_node = task_node
+        self._func = func
+        self._max_workers = max_workers
 
         self._pool: ThreadPoolExecutor | None = None
 
@@ -54,7 +54,7 @@ class TaskDispatch[T, R, Y]:
         :rtype: R
         :raises ConfigurationError: 若任务函数返回 awaitable 但执行模式不是异步
         """
-        result = self.func(task)
+        result = self._func(task)
         if inspect.isawaitable(result):
             raise ConfigurationError(
                 "execution_mode is not 'async' but task function returned an awaitable object"
@@ -70,7 +70,7 @@ class TaskDispatch[T, R, Y]:
         :rtype: R
         :raises ConfigurationError: 若任务函数返回非 awaitable 但执行模式是异步
         """
-        result = self.func(task)
+        result = self._func(task)
         if not inspect.isawaitable(result):
             raise ConfigurationError(
                 "execution_mode is 'async' but task function did not return an awaitable object"
@@ -85,7 +85,7 @@ class TaskDispatch[T, R, Y]:
         """
         # 可以复用的线程池
         if execution_mode == "thread" and self._pool is None:
-            self._pool = ThreadPoolExecutor(max_workers=self.max_workers)
+            self._pool = ThreadPoolExecutor(max_workers=self._max_workers)
 
     # ==== 预处理 ====
     def _process_termination_signal(
@@ -98,17 +98,17 @@ class TaskDispatch[T, R, Y]:
         :return: 合并后的终止信号
         """
         parent_ids = termination_pool.ids
-        termination_id: int = self.task_node.ctree_client.emit(
+        termination_id: int = self._task_node.ctree_client.emit(
             CTreeEvent.TERMINATION_MERGE,
             parents=parent_ids,
         )
         signal = TerminationSignal(
             termination_id,
-            source=self.task_node.get_name(),
+            source=self._task_node.get_name(),
         )
-        self.task_node.observers.on_event(
+        self._task_node.observers.on_event(
             TerminationMergeEvent(
-                node=self.task_node.get_name(),
+                node=self._task_node.get_name(),
                 parent_ids=parent_ids,
                 termination_id=termination_id,
             )
@@ -125,38 +125,38 @@ class TaskDispatch[T, R, Y]:
         try:
             task: T = task_envelope.get_task()
 
-            if self.task_node.skip_func is not None and self.task_node.skip_func(task):
-                self.task_node.handle_task_skip(task_envelope)
+            if self._task_node.skip_func is not None and self._task_node.skip_func(task):
+                self._task_node.handle_task_skip(task_envelope)
                 return
 
-            max_retries: int = self.task_node.max_retries
+            max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):
                 try:
                     start_perf = time.perf_counter()
                     result: R = self._call_sync(task)
-                    self.task_node.process_task_success(
+                    self._task_node.process_task_success(
                         task_envelope, result, start_perf
                     )
                     return
                 except Exception as exception:
                     if fail_times > max_retries or not isinstance(
-                        exception, self.task_node.retry_exceptions
+                        exception, self._task_node.retry_exceptions
                     ):
                         # 如果无重试机会或非可试异常, 则直接处理失败
-                        self.task_node.handle_task_fail(task_envelope, exception)
+                        self._task_node.handle_task_fail(task_envelope, exception)
                         return
 
                     # 重试
                     delay_time = 0.0
-                    if self.task_node.delay_func is not None:
-                        delay_time = self.task_node.delay_func(fail_times)
-                    self.task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    if self._task_node.delay_func is not None:
+                        delay_time = self._task_node.delay_func(fail_times)
+                    self._task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
                     if delay_time > 0:
                         time.sleep(delay_time)
 
         except Exception as exception:
-            self.task_node.handle_task_fail(task_envelope, exception)
+            self._task_node.handle_task_fail(task_envelope, exception)
 
     async def _async_worker(self, task_envelope: TaskEnvelope[T]) -> None:
         """
@@ -167,45 +167,45 @@ class TaskDispatch[T, R, Y]:
         try:
             task: T = task_envelope.get_task()
 
-            if self.task_node.skip_func is not None and self.task_node.skip_func(task):
-                self.task_node.handle_task_skip(task_envelope)
+            if self._task_node.skip_func is not None and self._task_node.skip_func(task):
+                self._task_node.handle_task_skip(task_envelope)
                 return
 
-            max_retries: int = self.task_node.max_retries
+            max_retries: int = self._task_node.max_retries
 
             for fail_times in range(1, max_retries + 2):
                 try:
                     start_perf = time.perf_counter()
                     result: R = await self._call_async(task)
-                    self.task_node.process_task_success(
+                    self._task_node.process_task_success(
                         task_envelope, result, start_perf
                     )
                     return
                 except Exception as exception:
                     if fail_times > max_retries or not isinstance(
-                        exception, self.task_node.retry_exceptions
+                        exception, self._task_node.retry_exceptions
                     ):
-                        self.task_node.handle_task_fail(task_envelope, exception)
+                        self._task_node.handle_task_fail(task_envelope, exception)
                         return
 
                     # 重试
                     delay_time = 0.0
-                    if self.task_node.delay_func is not None:
-                        delay_time = self.task_node.delay_func(fail_times)
-                    self.task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
+                    if self._task_node.delay_func is not None:
+                        delay_time = self._task_node.delay_func(fail_times)
+                    self._task_node.log_task_retry(task_envelope, exception, fail_times, delay_time)
                     if delay_time > 0:
                         await asyncio.sleep(delay_time)
 
         except Exception as exception:
-            self.task_node.handle_task_fail(task_envelope, exception)
+            self._task_node.handle_task_fail(task_envelope, exception)
 
     # ==== 调度 ====
     def dispatch_serial(self) -> None:
         """
         串行地执行任务
         """
-        task_queue = self.task_node.task_queue
-        yield_queue = self.task_node.yield_queue
+        task_queue = self._task_node.task_queue
+        yield_queue = self._task_node.yield_queue
 
         while True:
             envelope = task_queue.get()
@@ -223,8 +223,8 @@ class TaskDispatch[T, R, Y]:
         """
         self._init_pool(execution_mode="thread")
         try:
-            task_queue = self.task_node.task_queue
-            yield_queue = self.task_node.yield_queue
+            task_queue = self._task_node.task_queue
+            yield_queue = self._task_node.yield_queue
 
             pending: set[Future[None]] = set()  # 用于存储等待执行的任务
 
@@ -238,7 +238,7 @@ class TaskDispatch[T, R, Y]:
                     raise InitializationError("execution pool has not been initialized")
 
                 # 等待出现空闲执行槽位
-                while len(pending) >= self.max_workers:
+                while len(pending) >= self._max_workers:
                     _done, pending = wait(pending, return_when=FIRST_COMPLETED)
 
                 pending.add(self._pool.submit(self._worker, envelope))
@@ -256,8 +256,8 @@ class TaskDispatch[T, R, Y]:
         异步地执行任务，限制并发数量。
         支持流式到达的任务，边收边跑。
         """
-        task_queue = self.task_node.task_queue
-        yield_queue = self.task_node.yield_queue
+        task_queue = self._task_node.task_queue
+        yield_queue = self._task_node.yield_queue
 
         pending: set[asyncio.Task[None]] = set()
 
@@ -270,7 +270,7 @@ class TaskDispatch[T, R, Y]:
                 termination_signal = self._process_termination_signal(envelope)
                 break
 
-            while len(pending) >= self.max_workers:
+            while len(pending) >= self._max_workers:
                 _done, pending = await asyncio.wait(
                     pending,
                     return_when=asyncio.FIRST_COMPLETED,

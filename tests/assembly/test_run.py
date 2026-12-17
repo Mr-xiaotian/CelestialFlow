@@ -152,7 +152,7 @@ class TestReportingResources:
             report=ReportConfig(url='http://127.0.0.1:9000'),
         ):
             # 指标观察者 + lifecycle + log + PushObserver
-            assert len(observers._snapshot()) == 4
+            assert len(observers.snapshot()) == 4
 
     def test_registers_report_tickers(self, tmp_path, monkeypatch):
         """上报入口应把快照与注入 ticker 注册到传入的 hub。"""
@@ -288,7 +288,7 @@ class TestReportingResources:
         ):
             log_observers = [
                 observer
-                for observer in observers._snapshot()
+                for observer in observers.snapshot()
                 if isinstance(observer, LogObserver)
             ]
 
@@ -323,7 +323,7 @@ class TestLocalResources:
             log_level=DEFAULT_LOG_LEVEL,
             interval=DEFAULT_TICK_INTERVAL,
         ):
-            snapshot = observers._snapshot()
+            snapshot = observers.snapshot()
             # 指标观察者 + lifecycle + log
             assert len(snapshot) == 3
             assert any(isinstance(observer, MetricsObserver) for observer in snapshot)
@@ -341,7 +341,7 @@ class TestLocalResources:
         ):
             log_observers = [
                 observer
-                for observer in observers._snapshot()
+                for observer in observers.snapshot()
                 if isinstance(observer, LogObserver)
             ]
             assert len(log_observers) == 1

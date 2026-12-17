@@ -59,9 +59,9 @@ class InvalidOptionError(ConfigurationError):
 class CallableParameterKindError(InvalidOptionError):
     """可调用对象参数 kind 不合法"""
 
-    callable_name: str
-    parameter_kind: Any
-    valid_kinds: tuple[Any, ...]
+    _callable_name: str
+    _parameter_kind: Any
+    _valid_kinds: tuple[Any, ...]
 
     def __init__(
         self,
@@ -81,9 +81,9 @@ class CallableParameterKindError(InvalidOptionError):
             parameter_kind,
             valid_kinds,
         )
-        self.callable_name = callable_name
-        self.parameter_kind = parameter_kind
-        self.valid_kinds = self.allowed
+        self._callable_name = callable_name
+        self._parameter_kind = parameter_kind
+        self._valid_kinds = self.allowed
 
 
 # ==== 图结构 ====

@@ -33,9 +33,9 @@ class PrintObserver(Observer):
         self.total: ValueWrapper = ValueWrapper(0, lock)
         self.succeeded: ValueWrapper = ValueWrapper(0, lock)
         self.failed: ValueWrapper = ValueWrapper(0, lock)
-        self.skipped: ValueWrapper = ValueWrapper(0, lock)
+        self._skipped: ValueWrapper = ValueWrapper(0, lock)
 
-        self.name: str = name
+        self._name: str = name
 
     def on_event(self, event: Event) -> None:
         """
@@ -47,32 +47,32 @@ class PrintObserver(Observer):
         """
         match event:
             case NodeStartEvent():
-                print(f"[{self.name}] start total={self.total.get()}")
+                print(f"[{self._name}] start total={self.total.get()}")
             case NodeEndEvent():
                 print(
-                    f"[{self.name}] finish "
-                    f"total={self.total.get()}, skipped={self.skipped.get()}, "
+                    f"[{self._name}] finish "
+                    f"total={self.total.get()}, skipped={self._skipped.get()}, "
                     f"succeeded={self.succeeded.get()}, failed={self.failed.get()}"
                 )
             case TaskInputEvent():
                 self.total.add(1)
-                print(f"[{self.name}] total={self.total.get()}(+1)")
+                print(f"[{self._name}] total={self.total.get()}(+1)")
             case TaskSuccessEvent():
                 self.succeeded.add(1)
                 print(
-                    f"[{self.name}] succeeded={self.succeeded.get()}(+1), "
+                    f"[{self._name}] succeeded={self.succeeded.get()}(+1), "
                     f"total={self.total.get()}"
                 )
             case TaskFailEvent():
                 self.failed.add(1)
                 print(
-                    f"[{self.name}] failed={self.failed.get()}(+1), "
+                    f"[{self._name}] failed={self.failed.get()}(+1), "
                     f"total={self.total.get()}"
                 )
             case TaskSkipEvent():
-                self.skipped.add(1)
+                self._skipped.add(1)
                 print(
-                    f"[{self.name}] skipped={self.skipped.get()}(+1), "
+                    f"[{self._name}] skipped={self._skipped.get()}(+1), "
                     f"total={self.total.get()}"
                 )
             case _:

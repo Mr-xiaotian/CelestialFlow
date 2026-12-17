@@ -47,8 +47,8 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
             parents=[task_id],
         )
 
-        task_repr = self._get_repr(task)
-        result_repr = self._get_repr(result)
+        task_repr = self.get_repr(task)
+        result_repr = self.get_repr(result)
         elapsed = time.perf_counter() - start_perf
         self.observers.on_event(
             TaskSuccessEvent(
@@ -115,8 +115,8 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
             parents=[task_id],
         )
 
-        task_repr = self._get_repr(task)
-        result_repr = self._get_repr(result_list)
+        task_repr = self.get_repr(task)
+        result_repr = self.get_repr(result_list)
         elapsed = time.perf_counter() - start_perf
         self.observers.on_event(
             TaskSuccessEvent(
@@ -137,7 +137,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
                     CTreeEvent.TASK_INPUT,
                     parents=[result_id],
                 )
-                item_repr = self._get_repr(item)
+                item_repr = self.get_repr(item)
                 self.observers.on_event(
                     TaskInputEvent(
                         node=target_name,
@@ -186,8 +186,8 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
             parents=[task_id],
         )
 
-        task_repr = self._get_repr(task)
-        result_repr = self._get_repr(result)
+        task_repr = self.get_repr(task)
+        result_repr = self.get_repr(result)
         elapsed = time.perf_counter() - start_perf
         self.observers.on_event(
             TaskSuccessEvent(
@@ -207,7 +207,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
                 CTreeEvent.TASK_INPUT,
                 parents=[result_id],
             )
-            yie_repr = self._get_repr(yie)
+            yie_repr = self.get_repr(yie)
             self.observers.on_event(
                 TaskInputEvent(
                     node=target,

@@ -126,7 +126,7 @@ class CountingSpout(BaseSpout):
         self._work_iters = work_iters
         self._last_seq: dict[int, int] = {}
 
-    def _handle_record(self, record: Any) -> None:
+    def handle_record(self, record: Any) -> None:
         """
         处理单条记录：计入总数并检查该生产者的序号是否连续。
 

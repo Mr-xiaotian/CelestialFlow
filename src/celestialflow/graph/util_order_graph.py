@@ -76,7 +76,7 @@ class OrderGraph:
         """
         return tuple(self._out.get(name, ()))
 
-    def predecessors(self, name: str) -> tuple[str, ...]:
+    def _predecessors(self, name: str) -> tuple[str, ...]:
         """
         按插入顺序返回前驱节点。
 

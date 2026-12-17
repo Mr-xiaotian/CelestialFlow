@@ -35,7 +35,7 @@ class BaseSpout:
         """
         后台线程主循环。
 
-        持续从队列拉取记录并调用 ``_handle_record()``，收到终止信号时退出。
+        持续从队列拉取记录并调用 ``handle_record()``，收到终止信号时退出。
         待处理数量在记录处理完成后递减，因此统计口径包含“已出队但仍在处理”的记录。
         """
         while True:
@@ -44,7 +44,7 @@ class BaseSpout:
                 break
 
             try:
-                self._handle_record(record)
+                self.handle_record(record)
             except Exception:
                 # 单条记录处理失败不致死线程。
                 traceback.print_exc()
@@ -94,13 +94,13 @@ class BaseSpout:
         """在后台线程启动前调用，子类可覆写以做初始化（如打开文件、清空缓存）。"""
         return None
 
-    def _handle_record(self, _record: Any) -> None:
+    def handle_record(self, _record: Any) -> None:
         """
         处理单条队列记录，子类必须覆写。
 
         :param _record: 队列中取出的记录
         """
-        raise CelestialFlowError("_handle_record must be implemented by subclasses")
+        raise CelestialFlowError("handle_record must be implemented by subclasses")
 
     def _after_stop(self) -> None:
         """在后台线程停止后调用，子类可覆写以做清理（如关闭文件句柄）。"""

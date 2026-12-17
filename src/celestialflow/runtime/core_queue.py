@@ -17,10 +17,10 @@ from .util_types import TerminationIdPool, TerminationSignal
 class TaskInQueue[T]:
     """任务输入队列，聚合多个上游来源的任务和终止信号。"""
 
-    out_name: str
+    _out_name: str
     queue: Queue[TaskEnvelope[T] | TerminationSignal]
     source_names: list[str]
-    termination_dict: dict[str, int]
+    _termination_dict: dict[str, int]
 
     # ==== 初始化 ====
     def __init__(
@@ -34,11 +34,11 @@ class TaskInQueue[T]:
         :param out_name: 当前节点唯一名称
         :param maxsize: 队列最大容量，默认为 0（无限制）
         """
-        self.out_name = out_name
+        self._out_name = out_name
         self.queue = Queue(maxsize=maxsize)
 
         self.source_names = []
-        self.termination_dict = {}
+        self._termination_dict = {}
 
     # ==== 添加 ====
 
@@ -67,7 +67,7 @@ class TaskInQueue[T]:
         if source not in valid_sources:
             raise UnknownNodeError(f"unknown queue source name: {source}")
 
-        self.termination_dict[source] = signal.id
+        self._termination_dict[source] = signal.id
 
     def _can_merge_termination(self) -> bool:
         """
@@ -75,7 +75,7 @@ class TaskInQueue[T]:
 
         :return: 如果所有来源都已发出终止信号则返回 True，否则返回 False
         """
-        return all(name in self.termination_dict for name in self.source_names)
+        return all(name in self._termination_dict for name in self.source_names)
 
     def _merge_termination(self) -> TerminationIdPool:
         """
@@ -83,13 +83,13 @@ class TaskInQueue[T]:
 
         这里只合并来自 source_names 的 termination，不处理：
         - input 注入的直接终止
-        - self.out_name 的 merge 后终止
+        - self._out_name 的 merge 后终止
 
         :return: 合并后的终止信号池
         :raises TerminationMergeError: 如果存在尚未收到终止信号的来源
         """
         missing_names = [
-            name for name in self.source_names if name not in self.termination_dict
+            name for name in self.source_names if name not in self._termination_dict
         ]
         if missing_names:
             raise TerminationMergeError(
@@ -97,7 +97,7 @@ class TaskInQueue[T]:
             )
 
         return TerminationIdPool(
-            ids=[self.termination_dict[name] for name in self.source_names]
+            ids=[self._termination_dict[name] for name in self.source_names]
         )
 
     # ==== 入队与出队 ====
@@ -142,9 +142,9 @@ class TaskInQueue[T]:
             return item
 
         self._record_termination(item)
-        if "input" in self.termination_dict:
+        if "input" in self._termination_dict:
             # 外部终止符注入, 直接退出
-            return TerminationIdPool(ids=[self.termination_dict["input"]])
+            return TerminationIdPool(ids=[self._termination_dict["input"]])
 
         elif self._can_merge_termination():
             # 所有上游终止，合并终止信号
@@ -178,7 +178,7 @@ class TaskInQueue[T]:
 class TaskOutQueue[T]:
     """任务输出队列，将任务广播到一个或多个下游队列通道。"""
 
-    in_name: str
+    _in_name: str
     _queues: dict[str, Queue[TaskEnvelope[T] | TerminationSignal]]  # name → queue
 
     # ==== 初始化 ====
@@ -191,7 +191,7 @@ class TaskOutQueue[T]:
 
         :param in_name: 当前节点唯一名称，用于记录日志
         """
-        self.in_name = in_name
+        self._in_name = in_name
 
         self._queues = {}
 

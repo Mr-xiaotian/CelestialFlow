@@ -75,7 +75,7 @@ class BaseTaskNode[T, R, Y]:
     max_retries: int
     retry_exceptions: tuple[type[Exception], ...]
     max_info: int
-    dispatch: TaskDispatch[T, R, Y]
+    _dispatch: TaskDispatch[T, R, Y]
     execution_mode: str
     func: Callable[[T], R] | Callable[[T], Awaitable[R]]
     skip_func: Callable[[T], bool] | None
@@ -134,7 +134,7 @@ class BaseTaskNode[T, R, Y]:
 
         # IDE 类型检查器会把这里的 ``self`` 视为更宽的 ``Self``，
         # 显式收窄为 ``BaseTaskNode[T, R, Y]`` 可避免初始化阶段的误报。
-        self.dispatch = TaskDispatch(
+        self._dispatch = TaskDispatch(
             cast(BaseTaskNode[T, R, Y], self), self.func, self.max_workers
         )
         self.task_queue = TaskInQueue(
@@ -350,7 +350,7 @@ class BaseTaskNode[T, R, Y]:
         envelope: TaskEnvelope[T] = TaskEnvelope(task, input_id)
         self.task_queue.put(envelope)
 
-        task_repr = self._get_repr(task)
+        task_repr = self.get_repr(task)
         self.observers.on_event(
             TaskInputEvent(
                 node=self.get_name(),
@@ -385,7 +385,7 @@ class BaseTaskNode[T, R, Y]:
         for source in remaining_sources:
             self.handle_task_fail(source, UnconsumedError())
 
-    def _get_repr(self, task: T | R | Y) -> str:
+    def get_repr(self, task: T | R | Y) -> str:
         """
         获取任务/结果对象的可读字符串表示
 
@@ -427,7 +427,7 @@ class BaseTaskNode[T, R, Y]:
             parents=[task_id],
         )
 
-        task_repr = self._get_repr(task)
+        task_repr = self.get_repr(task)
         self.observers.on_event(
             TaskFailEvent(
                 node=self.get_name(),
@@ -453,7 +453,7 @@ class BaseTaskNode[T, R, Y]:
             parents=[task_id],
         )
 
-        task_repr = self._get_repr(task)
+        task_repr = self.get_repr(task)
         self.observers.on_event(
             TaskSkipEvent(
                 node=self.get_name(),
@@ -490,7 +490,7 @@ class BaseTaskNode[T, R, Y]:
             TaskRetryEvent(
                 node=self.get_name(),
                 task=task,
-                task_repr=self._get_repr(task),
+                task_repr=self.get_repr(task),
                 exception=exception,
                 fail_times=fail_times,
                 delay_time=delay_time,
@@ -621,7 +621,7 @@ class BaseTaskNode[T, R, Y]:
 
     # ==== 启动 ====
 
-    def _prepare_start(self) -> None:
+    def prepare_start(self) -> None:
         """
         启动前准备：广播节点启动事件。
 
@@ -636,7 +636,7 @@ class BaseTaskNode[T, R, Y]:
             )
         )
 
-    def _finish_start(self, start_perf: float) -> list[Exception]:
+    def finish_start(self, start_perf: float) -> list[Exception]:
         """
         启动后清理：广播执行结束事件。
 
@@ -674,12 +674,12 @@ class BaseTaskNode[T, R, Y]:
         error_list: list[Exception] = []
 
         try:
-            self._prepare_start()
+            self.prepare_start()
 
             if self.execution_mode == "thread":
-                self.dispatch.dispatch_thread()
+                self._dispatch.dispatch_thread()
             elif self.execution_mode == "serial":
-                self.dispatch.dispatch_serial()
+                self._dispatch.dispatch_serial()
             else:
                 raise InvalidOptionError(
                     "execution mode", self.execution_mode, ("serial", "thread")
@@ -687,7 +687,7 @@ class BaseTaskNode[T, R, Y]:
         except Exception as exception:
             error_list.append(exception)
         finally:
-            error_list.extend(self._finish_start(start_perf))
+            error_list.extend(self.finish_start(start_perf))
 
         if error_list:
             raise ExceptionGroup("Errors occurred during execution", error_list)
@@ -707,12 +707,12 @@ class BaseTaskNode[T, R, Y]:
         error_list: list[Exception] = []
 
         try:
-            self._prepare_start()
-            await self.dispatch.dispatch_async()
+            self.prepare_start()
+            await self._dispatch.dispatch_async()
         except Exception as exception:
             error_list.append(exception)
         finally:
-            error_list.extend(self._finish_start(start_perf))
+            error_list.extend(self.finish_start(start_perf))
 
         if error_list:
             raise ExceptionGroup("Errors occurred during execution", error_list)

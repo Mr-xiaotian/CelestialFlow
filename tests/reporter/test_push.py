@@ -101,7 +101,7 @@ def _start_event() -> GraphStartEvent:
 
 def _dequeue(observer: PushObserver) -> Any:
     """取出推送观察者内部 spout 队列中的单条记录。"""
-    return observer._spout.get_queue().get()
+    return observer.spout.get_queue().get()
 
 
 def test_observer_maps_task_fail_event() -> None:
@@ -163,9 +163,9 @@ def test_spout_pushes_task_fail_to_push_error_endpoint() -> None:
     """失败记录会以 push_error 推送，载荷携带会话标识与记录内容。"""
     spout = PushSpout(session_id="g1", base_url="http://host:1")
     session = FakePushSession()
-    spout._session = session
+    spout.session = session
 
-    spout._handle_record(
+    spout.handle_record(
         TaskFailRecord(
             event_id=7,
             node="s2",
@@ -191,9 +191,9 @@ def test_spout_pushes_graph_start_to_graph_meta_endpoint() -> None:
     """图元信息会以顶层字段推送到 ``/api/push_graph_meta``。"""
     spout = PushSpout(session_id="g1", base_url="http://host:1")
     session = FakePushSession()
-    spout._session = session
+    spout.session = session
 
-    spout._handle_record(
+    spout.handle_record(
         GraphStartRecord(
             graph="g1",
             graph_mode="thread",
@@ -221,9 +221,9 @@ def test_spout_pushes_graph_end_to_shutdown_endpoint() -> None:
     """图结束记录会推送到 ``/api/shutdown_session``，载荷只带会话标识。"""
     spout = PushSpout(session_id="g1", base_url="http://host:1")
     session = FakePushSession()
-    spout._session = session
+    spout.session = session
 
-    spout._handle_record(GraphEndRecord())
+    spout.handle_record(GraphEndRecord())
 
     assert len(session.posts) == 1
     url, payload, _timeout = session.posts[0]
@@ -232,12 +232,12 @@ def test_spout_pushes_graph_end_to_shutdown_endpoint() -> None:
 
 
 def test_handle_record_raises_reporter_error_on_failure() -> None:
-    """服务端返回非 2xx 时，``_handle_record`` 抛出 ``ReporterError``。"""
+    """服务端返回非 2xx 时，``handle_record`` 抛出 ``ReporterError``。"""
     spout = PushSpout(session_id="g1", base_url="http://host:1")
-    spout._session = FakePushSession(ok=False)
+    spout.session = FakePushSession(ok=False)
 
     with pytest.raises(ReporterError):
-        spout._handle_record(
+        spout.handle_record(
             TaskFailRecord(
                 event_id=1,
                 node="s1",
@@ -263,7 +263,7 @@ def test_observer_thread_drains_records_and_closes_session(monkeypatch) -> None:
         observer.on_event(_start_event())
         wait_until(
             lambda: len(session.posts) == 2
-            and observer._spout.get_pending_count() == 0,
+            and observer.spout.get_pending_count() == 0,
             message="records were not pushed in time",
         )
     finally:
@@ -288,7 +288,7 @@ def test_observer_thread_survives_push_failure(monkeypatch) -> None:
     try:
         observer.on_event(_fail_event(error_id=7))
         wait_until(
-            lambda: observer._spout.get_pending_count() == 0,
+            lambda: observer.spout.get_pending_count() == 0,
             message="record was not consumed in time",
         )
     finally:

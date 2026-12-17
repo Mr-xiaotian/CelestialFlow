@@ -57,20 +57,20 @@ class InjectionTicker(Ticker):
         self._base_url = base_url
         self._session_id = session_id
         self._target = target
-        self._session: requests.Session | None = None
+        self.session: requests.Session | None = None
 
     # ==== 生命周期 ====
 
     def start(self) -> None:
         """建立用于拉取注入的 HTTP 会话（幂等）。"""
-        if self._session is None:
-            self._session = requests.Session()
+        if self.session is None:
+            self.session = requests.Session()
 
     def stop(self) -> None:
         """关闭 HTTP 会话（幂等）。"""
-        if self._session is not None:
-            self._session.close()
-            self._session = None
+        if self.session is not None:
+            self.session.close()
+            self.session = None
 
     def on_tick(self, event: TickEvent) -> None:
         """
@@ -80,7 +80,7 @@ class InjectionTicker(Ticker):
         :raises InitializationError: 处理器尚未 ``start``，会话不存在
         :raises ReporterError: 拉取失败（响应非 2xx）
         """
-        session = self._session
+        session = self.session
         if session is None:
             raise InitializationError("injection session is not initialized")
 

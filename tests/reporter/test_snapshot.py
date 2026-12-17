@@ -106,7 +106,7 @@ def test_handler_enqueues_snapshot_record() -> None:
 
     handler.on_tick(make_event())
 
-    record = observer._spout.get_queue().get()
+    record = observer.spout.get_queue().get()
     assert isinstance(record, SnapshotRecord)
     assert record.snapshot["s1"]["tasks_succeeded"] == 2
     assert view.graph_calls == 1
@@ -118,12 +118,12 @@ def test_spout_pushes_snapshot_to_push_snapshot_endpoint() -> None:
         session_id="g1", base_url="http://host:1", metrics_view=FakeMetricsView({})
     )
     observer.push_snapshot({"s1": {"status": 1}})
-    record = observer._spout.get_queue().get()
+    record = observer.spout.get_queue().get()
 
     spout = PushSpout(session_id="g1", base_url="http://host:1")
     session = FakePushSession()
-    spout._session = session
-    spout._handle_record(record)
+    spout.session = session
+    spout.handle_record(record)
 
     assert len(session.posts) == 1
     url, payload, _timeout = session.posts[0]

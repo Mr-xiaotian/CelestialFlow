@@ -24,7 +24,7 @@ class TickHub(Ticker):
     节拍树的根。因此 hub 可以在根与枝之间自由嵌套，只有时钟才是唯一的时间源头。
 
     子 ticker 列表采用写时复制（copy-on-write）：写入方在 :attr:`_write_lock` 保护下
-    用新的不可变元组整体替换 :attr:`_tickers`，读路径 :meth:`_snapshot` 直接返回
+    用新的不可变元组整体替换 :attr:`_tickers`，读路径 :meth:`snapshot` 直接返回
     当前引用，不加锁也不拷贝。由于元组不可变、且 CPython 对属性的读取与替换不会
     撕裂，读到的永远是某个完整版本的快照。
 
@@ -93,9 +93,9 @@ class TickHub(Ticker):
         :return: 直接注册时返回 ``True``；不递归检查下层 hub
         :rtype: bool
         """
-        return any(existing is ticker for existing in self._snapshot())
+        return any(existing is ticker for existing in self.snapshot())
 
-    def _snapshot(self) -> tuple[Ticker, ...]:
+    def snapshot(self) -> tuple[Ticker, ...]:
         """
         返回当前 ticker 元组。
 
@@ -128,7 +128,7 @@ class TickHub(Ticker):
                     "into a hub that already (directly or transitively) contains it"
                 )
             stack.extend(
-                child for child in hub._snapshot() if isinstance(child, TickHub)
+                child for child in hub.snapshot() if isinstance(child, TickHub)
             )
 
     # ==== 查询 ====
@@ -144,7 +144,7 @@ class TickHub(Ticker):
         :param ticker_type: 期望的 ticker 类型
         :return: 第一个匹配的 ticker；未找到时返回 ``None``
         """
-        tickers = self._snapshot()
+        tickers = self.snapshot()
 
         for ticker in tickers:
             if isinstance(ticker, ticker_type):
@@ -173,7 +173,7 @@ class TickHub(Ticker):
 
         started: list[Ticker] = []
         try:
-            for ticker in self._snapshot():
+            for ticker in self.snapshot():
                 ticker.start()
                 started.append(ticker)
         except Exception:
@@ -196,7 +196,7 @@ class TickHub(Ticker):
             self._started = False
 
         exceptions: list[Exception] = []
-        for ticker in reversed(self._snapshot()):
+        for ticker in reversed(self.snapshot()):
             try:
                 ticker.stop()
             except Exception as exception:
@@ -215,7 +215,7 @@ class TickHub(Ticker):
 
         :param event: 当前节拍事件
         """
-        for ticker in self._snapshot():
+        for ticker in self.snapshot():
             if not ticker.should_tick(event):
                 continue
             try:

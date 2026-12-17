@@ -18,7 +18,7 @@ class MockSpout(BaseSpout):
         """标记监听线程即将启动。"""
         self.before_called = True
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         """记录消费到的测试数据。"""
         self.received.append(record)
 
@@ -45,7 +45,7 @@ class TestBaseSpout:
                 """累计启动前回调次数。"""
                 self.before_calls += 1
 
-            def _handle_record(self, record):
+            def handle_record(self, record):
                 """丢弃记录。"""
                 return None
 
@@ -135,7 +135,7 @@ class TestBaseSpout:
         assert spout.received == ["first", "second"]
 
     def test_spout_not_implemented_error(self):
-        """未覆写 `_handle_record()` 的 `BaseSpout` 应抛出框架异常。"""
+        """未覆写 `handle_record()` 的 `BaseSpout` 应抛出框架异常。"""
         base = BaseSpout()
-        with pytest.raises(CelestialFlowError, match='_handle_record must be implemented'):
-            base._handle_record('anything')
+        with pytest.raises(CelestialFlowError, match='handle_record must be implemented'):
+            base.handle_record('anything')

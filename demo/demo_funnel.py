@@ -22,7 +22,7 @@ class JsonlSpout(BaseSpout):
         self._file = self.output_path.open("w", encoding="utf-8", buffering=1)
         self.handled_count = 0
 
-    def _handle_record(self, record: dict[str, Any]) -> None:
+    def handle_record(self, record: dict[str, Any]) -> None:
         if self._file is None:
             raise RuntimeError("output file is not initialized")
         self._file.write(json.dumps(record, ensure_ascii=False) + "\n")

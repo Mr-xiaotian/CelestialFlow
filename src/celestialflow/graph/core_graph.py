@@ -44,20 +44,20 @@ class TaskGraph:
       节点对象。
     - 构建期方法（``set_nodes`` / ``connect`` / ``set_graph_mode`` / ``set_node_execution_mode`` 等）
       在启动前可多次调用，图分析缓存会随之按需重建（``_analysis_dirty`` 标记）。
-    - 图与节点各自持有观察者 hub（``observers``）与节拍 hub（``tickers``）；
-      运行期图级 hub 会收纳每个节点的节拍 hub，并由图级时钟统一驱动。
+    - 图与节点各自持有观察者 hub（``observers``）与节拍 hub（图级为 ``_tickers``，
+      节点级为 ``tickers``）；运行期图级 hub 会收纳每个节点的节拍 hub，并由图级时钟统一驱动。
     """
 
     # ==== 类级类型注解 ====
     name: str
     graph_mode: str
-    threads: list[threading.Thread]
+    _threads: list[threading.Thread]
     node_dict: dict[str, AnyTaskNode]
     _analysis_dirty: bool
     _source_names: list[str]
     order_graph: OrderGraph
     observers: ObserverHub
-    tickers: TickHub
+    _tickers: TickHub
     ctree_client: EventClient
     _is_dag: bool
     _layers_dict: dict[int, list[str]]
@@ -95,7 +95,7 @@ class TaskGraph:
         初始化任务图运行时状态。
         """
         # 用于保存所有子线程的引用
-        self.threads = []
+        self._threads = []
 
         # 用于保存每个节点的运行信息
         self.node_dict = {}
@@ -108,7 +108,7 @@ class TaskGraph:
         self.observers = ObserverHub()
 
         # 用于保存节拍 ticker；运行期由装配层注入时钟
-        self.tickers = TickHub()
+        self._tickers = TickHub()
 
     # ==== 建图 ====
 
@@ -236,7 +236,7 @@ class TaskGraph:
 
         :param ticker: 要注册的 ticker 实例
         """
-        self.tickers.add_ticker(ticker)
+        self._tickers.add_ticker(ticker)
 
     def get_tickers(self) -> TickHub:
         """
@@ -246,9 +246,9 @@ class TaskGraph:
 
         :return: 图级节拍 hub
         """
-        return self.tickers
+        return self._tickers
 
-    def _inject_tickers(self) -> None:
+    def inject_tickers(self) -> None:
         """
         将每个节点的节拍 hub 收进图级 hub。
 
@@ -257,8 +257,8 @@ class TaskGraph:
         重复分发。
         """
         for node in self.node_dict.values():
-            if node.tickers not in self.tickers:
-                self.tickers.add_ticker(node.tickers)
+            if node.tickers not in self._tickers:
+                self._tickers.add_ticker(node.tickers)
 
     # ==== 分析图 ====
 
@@ -307,13 +307,13 @@ class TaskGraph:
         if report is None:
             return run_local_resources(
                 self.observers,
-                self.tickers,
+                self._tickers,
                 log_level=log_level,
                 interval=interval,
             )
         return run_reporting_resources(
             self.observers,
-            self.tickers,
+            self._tickers,
             self,
             log_level=log_level,
             interval=interval,
@@ -346,7 +346,7 @@ class TaskGraph:
         """
         self._build_analysis()
         self._inject_observers()
-        self._inject_tickers()
+        self.inject_tickers()
 
         error_list: list[Exception] = []
 
@@ -387,7 +387,7 @@ class TaskGraph:
         """
         self._build_analysis()
         self._inject_observers()
-        self._inject_tickers()
+        self.inject_tickers()
 
         error_list: list[Exception] = []
 
@@ -454,12 +454,12 @@ class TaskGraph:
 
     # ==== 启动 ====
 
-    def _prepare_start(self) -> None:
+    def prepare_start(self) -> None:
         """
         启动前准备：图分析、必要警告与运行时资源启动。
 
         本方法会创建线程与文件句柄等运行时资源，调用方应保证在 finally 中
-        执行 :meth:`_finish_start` 完成收尾。
+        执行 :meth:`finish_start` 完成收尾。
 
         :return: ``None``
         """
@@ -476,7 +476,7 @@ class TaskGraph:
             )
         )
 
-    def _finish_start(self, start_perf: float) -> list[Exception]:
+    def finish_start(self, start_perf: float) -> list[Exception]:
         """
         启动后收尾：回收图内状态并记录结束日志。
 
@@ -506,7 +506,7 @@ class TaskGraph:
         except Exception as exception:
             error_list.append(exception)
 
-        self.threads.clear()  # 清理已 join 的线程引用
+        self._threads.clear()  # 清理已 join 的线程引用
 
         return error_list
 
@@ -531,7 +531,7 @@ class TaskGraph:
         error_list: list[Exception] = []
 
         try:
-            self._prepare_start()
+            self.prepare_start()
 
             if self.graph_mode == "serial":
                 self._execute_nodes_serial()
@@ -544,7 +544,7 @@ class TaskGraph:
         except Exception as exception:
             error_list.append(exception)
         finally:
-            finish_errors = self._finish_start(start_perf)
+            finish_errors = self.finish_start(start_perf)
             error_list.extend(finish_errors)
 
         if error_list:
@@ -570,12 +570,12 @@ class TaskGraph:
         error_list: list[Exception] = []
 
         try:
-            self._prepare_start()
+            self.prepare_start()
             await self._execute_nodes_async()
         except Exception as exception:
             error_list.append(exception)
         finally:
-            finish_errors = self._finish_start(start_perf)
+            finish_errors = self.finish_start(start_perf)
             error_list.extend(finish_errors)
 
         if error_list:
@@ -608,9 +608,9 @@ class TaskGraph:
                 daemon=True,
             )
             t.start()
-            self.threads.append(t)
+            self._threads.append(t)
 
-        for t in self.threads:
+        for t in self._threads:
             t.join()
 
     async def _execute_nodes_async(self) -> None:

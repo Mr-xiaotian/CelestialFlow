@@ -402,10 +402,10 @@ class TestTaskGraphBasic:
         def crash_prepare() -> None:
             raise ValueError("prepare failed")
 
-        monkeypatch.setattr(graph, "_prepare_start", crash_prepare)
+        monkeypatch.setattr(graph, "prepare_start", crash_prepare)
         monkeypatch.setattr(
             graph,
-            "_finish_start",
+            "finish_start",
             lambda _start_perf: [RuntimeError("finish failed")],
         )
 
@@ -491,10 +491,10 @@ class TestTaskGraphAsync:
         def crash_prepare() -> None:
             raise ValueError("prepare failed")
 
-        monkeypatch.setattr(graph, "_prepare_start", crash_prepare)
+        monkeypatch.setattr(graph, "prepare_start", crash_prepare)
         monkeypatch.setattr(
             graph,
-            "_finish_start",
+            "finish_start",
             lambda _start_perf: [RuntimeError("finish failed")],
         )
 
@@ -1200,12 +1200,12 @@ class TestGraphTickers:
         node = TaskExecutor("only", lambda _: None)
         graph.set_nodes([node])
 
-        graph._inject_tickers()
-        graph._inject_tickers()
+        graph.inject_tickers()
+        graph.inject_tickers()
 
         nested = [
             ticker
-            for ticker in graph.get_tickers()._snapshot()
+            for ticker in graph.get_tickers().snapshot()
             if isinstance(ticker, TickHub)
         ]
         assert nested == [node.get_tickers()]

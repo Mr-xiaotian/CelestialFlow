@@ -53,7 +53,7 @@ class LogSpout(BaseSpout):
         super().__init__()
 
         self.log_path: Path | None = None
-        self._file: TextIO | None = None
+        self.file: TextIO | None = None
 
     def _before_start(self) -> None:
         """创建 logs 目录并打开日志文件"""
@@ -65,9 +65,9 @@ class LogSpout(BaseSpout):
         # 打开日志文件
         # 使用行缓冲，让读取方能及时看到新增日志，
         # 同时避免重新引入显式的刷新计数机制。
-        self._file = self.log_path.open("a", encoding="utf-8", buffering=1)
+        self.file = self.log_path.open("a", encoding="utf-8", buffering=1)
 
-    def _handle_record(self, record: LogRecord) -> None:
+    def handle_record(self, record: LogRecord) -> None:
         """
         处理单条日志记录并写入日志文件。
 
@@ -75,15 +75,15 @@ class LogSpout(BaseSpout):
         """
         line = f"{record.timestamp} {record.level} {record.message}\n"
 
-        if self._file is None:
+        if self.file is None:
             raise InitializationError("log file is not initialized")
-        _ = self._file.write(line)
+        _ = self.file.write(line)
 
     def _after_stop(self) -> None:
         """关闭日志文件句柄。"""
-        if self._file:
-            self._file.close()
-            self._file = None
+        if self.file:
+            self.file.close()
+            self.file = None
 
 
 class LogInlet(BaseInlet):

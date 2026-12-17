@@ -88,7 +88,7 @@ def test_injection_handler_pulls_and_injects() -> None:
         FakeResponse({"tasks": {"StageA": [1, 2]}, "terminations": ["StageB"]})
     )
     handler = InjectionTicker("http://host:1", "g1", target)
-    handler._session = session
+    handler.session = session
 
     handler.on_tick(make_event())
 
@@ -104,7 +104,7 @@ def test_injection_handler_raises_on_pull_failure() -> None:
     target = FakeTarget()
     session = FakeSession(FakeFailResponse())
     handler = InjectionTicker("http://host:1", "g1", target)
-    handler._session = session
+    handler.session = session
 
     with pytest.raises(ReporterError):
         handler.on_tick(make_event())
@@ -128,7 +128,7 @@ def test_injection_handler_propagates_inject_failure() -> None:
         FakeResponse({"tasks": {"StageA": [1]}, "terminations": ["StageB"]})
     )
     handler = InjectionTicker("http://host:1", "g1", target)
-    handler._session = session
+    handler.session = session
 
     with pytest.raises(RuntimeError, match="unknown node"):
         handler.on_tick(make_event())

@@ -24,7 +24,7 @@ class BenchLogSpout(LogSpout):
     def _before_start(self) -> None:
         self.log_path = self._base_dir / "bench_task_logger.log"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.log_path.open("a", encoding="utf-8")
+        self.file = self.log_path.open("a", encoding="utf-8")
 
 
 class BenchLifecycleSpout(LifecycleSpout):
@@ -35,7 +35,7 @@ class BenchLifecycleSpout(LifecycleSpout):
     def _before_start(self) -> None:
         self.db_path = self._base_dir / "bench_lifecycle.sqlite3"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = connect_db(self.db_path)
+        self.conn = connect_db(self.db_path)
 
 
 def build_log_records(count: int) -> list[LogRecord]:

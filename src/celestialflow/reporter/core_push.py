@@ -104,23 +104,23 @@ class PushSpout(BaseSpout):
         :param timeout: 单次推送请求的超时时间（秒），默认 3.0
         """
         super().__init__()
-        self.session_id = session_id
-        self.base_url = base_url
-        self.timeout = timeout
+        self._session_id = session_id
+        self._base_url = base_url
+        self._timeout = timeout
 
-        self._session: requests.Session | None = None
+        self.session: requests.Session | None = None
 
     # ==== 生命周期回调 ====
 
     def _before_start(self) -> None:
         """创建复用的 HTTP 会话。"""
-        self._session = requests.Session()
+        self.session = requests.Session()
 
     def _after_stop(self) -> None:
         """关闭 HTTP 会话。"""
-        if self._session is not None:
-            self._session.close()
-            self._session = None
+        if self.session is not None:
+            self.session.close()
+            self.session = None
 
     # ==== 处理 ====
 
@@ -133,19 +133,19 @@ class PushSpout(BaseSpout):
         :param action: 失败提示中的动作描述
         :raises ReporterError: 响应状态非 2xx 时
         """
-        session = self._session
+        session = self.session
         if session is None:
             return
 
         res = session.post(
-            f"{self.base_url}{endpoint}",
+            f"{self._base_url}{endpoint}",
             json=payload,
-            timeout=self.timeout,
+            timeout=self._timeout,
         )
         if not res.ok:
             raise ReporterError(f"Failed to {action}: {res.status_code}")
 
-    def _handle_record(self, record: PushRecord) -> None:
+    def handle_record(self, record: PushRecord) -> None:
         """
         按记录类型推送到对应端点。
 
@@ -156,7 +156,7 @@ class PushSpout(BaseSpout):
                 self._push(
                     "/api/push_graph_meta",
                     {
-                        "session_id": self.session_id,
+                        "session_id": self._session_id,
                         "graph": record.graph,
                         "graph_mode": record.graph_mode,
                         "start_time": record.start_time,
@@ -171,14 +171,14 @@ class PushSpout(BaseSpout):
             case GraphEndRecord():
                 self._push(
                     "/api/shutdown_session",
-                    {"session_id": self.session_id},
+                    {"session_id": self._session_id},
                     "notify shutdown",
                 )
             case TaskFailRecord():
                 self._push(
                     "/api/push_error",
                     {
-                        "session_id": self.session_id,
+                        "session_id": self._session_id,
                         "event_id": record.event_id,
                         "node": record.node,
                         "task_json": record.task_json,
@@ -192,7 +192,7 @@ class PushSpout(BaseSpout):
                 self._push(
                     "/api/push_snapshot",
                     {
-                        "session_id": self.session_id,
+                        "session_id": self._session_id,
                         "snapshot": record.snapshot,
                         "timestamp": time.time(),
                     },
@@ -206,7 +206,7 @@ class NullPushSpout(BaseSpout):
     消费到的记录会被直接丢弃，不建立任何 HTTP 会话，也不上报。
     """
 
-    def _handle_record(self, _record: PushRecord) -> None:
+    def handle_record(self, _record: PushRecord) -> None:
         """
         丢弃记录，不做任何上报。
 
@@ -256,17 +256,17 @@ class PushObserver(Observer):
         :param metrics_view: 指标只读视图，用于在图结束时补推终态快照
         :param timeout: 单次推送请求的超时时间（秒），默认 3.0
         """
-        self._spout = PushSpout(session_id, base_url, timeout)
-        self._inlet = PushInlet().bind_spout(self._spout)
+        self.spout = PushSpout(session_id, base_url, timeout)
+        self._inlet = PushInlet().bind_spout(self.spout)
         self._metrics_view = metrics_view
 
     def start(self) -> None:
         """启动后台推送循环并创建 HTTP 会话。"""
-        self._spout.start()
+        self.spout.start()
 
     def stop(self) -> None:
         """停止后台推送循环并关闭 HTTP 会话。"""
-        self._spout.stop()
+        self.spout.stop()
 
     def on_event(self, event: Event) -> None:
         """
