@@ -374,6 +374,8 @@ class BaseTaskNode[T, R, Y]:
                 task_repr=task_repr,
                 input_id=input_id,
                 parent_ids=(),
+                from_node="",
+                timestamp=time.time(),
             )
         )
 
@@ -390,6 +392,7 @@ class BaseTaskNode[T, R, Y]:
             TerminationInputEvent(
                 node=self.get_name(),
                 termination_id=termination_id,
+                timestamp=time.time(),
             )
         )
 
@@ -442,7 +445,7 @@ class BaseTaskNode[T, R, Y]:
                 task=task,
                 task_repr=self.get_repr(task),
                 task_id=task_id,
-                start_time=time.time(),
+                timestamp=time.time(),
             )
         )
 
@@ -474,6 +477,7 @@ class BaseTaskNode[T, R, Y]:
                 exception=exception,
                 task_id=task_id,
                 error_id=error_id,
+                timestamp=time.time(),
             )
         )
 
@@ -499,6 +503,7 @@ class BaseTaskNode[T, R, Y]:
                 task_repr=task_repr,
                 task_id=task_id,
                 skip_id=skip_id,
+                timestamp=time.time(),
             )
         )
 
@@ -534,6 +539,7 @@ class BaseTaskNode[T, R, Y]:
                 delay_time=delay_time,
                 task_id=task_id,
                 retry_id=retry_id,
+                timestamp=time.time(),
             )
         )
 
@@ -670,7 +676,7 @@ class BaseTaskNode[T, R, Y]:
                 node=self.get_name(),
                 execution_mode=self.execution_mode,
                 max_workers=self.max_workers,
-                start_time=time.time(),
+                timestamp=time.time(),
             )
         )
 
@@ -690,7 +696,7 @@ class BaseTaskNode[T, R, Y]:
                     execution_mode=self.execution_mode,
                     max_workers=self.max_workers,
                     elapsed=elapsed,
-                    end_time=time.time(),
+                    timestamp=time.time(),
                 )
             )
         except Exception as exception:

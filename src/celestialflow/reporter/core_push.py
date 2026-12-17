@@ -286,7 +286,7 @@ class PushObserver(Observer):
                     GraphStartRecord(
                         graph=event.graph,
                         graph_mode=event.graph_mode,
-                        start_time=event.start_time,
+                        start_time=event.timestamp,
                         is_dag=event.is_dag,
                         nodes=event.nodes,
                         edges=event.edges,
@@ -306,7 +306,7 @@ class PushObserver(Observer):
                         task_json=to_persisted_payload(event.task),
                         error_type=type(event.exception).__name__,
                         error_message=str(event.exception),
-                        ts=time.time(),
+                        ts=event.timestamp,
                     )
                 )
             case _:

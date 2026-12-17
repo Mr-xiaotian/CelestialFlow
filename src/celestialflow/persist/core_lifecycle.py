@@ -424,7 +424,7 @@ class LifecycleObserver(Observer):
                 self._inlet.send(
                     InsertRecord(
                         input_event_id=event.input_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                         task=to_persisted_payload(event.task),
                         parent_ids=event.parent_ids,
@@ -435,7 +435,7 @@ class LifecycleObserver(Observer):
                     PromoteSkippedRecord(
                         input_event_id=event.task_id,
                         skip_id=event.skip_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                     )
                 )
@@ -444,7 +444,7 @@ class LifecycleObserver(Observer):
                     PromoteSuccessRecord(
                         input_event_id=event.task_id,
                         success_id=event.success_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                         result=to_persisted_payload(event.result),
                     )
@@ -455,7 +455,7 @@ class LifecycleObserver(Observer):
                     PromoteFailedRecord(
                         input_event_id=event.task_id,
                         error_id=event.error_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                         error_type=type(error).__name__,
                         error_message=str(error),
@@ -467,7 +467,7 @@ class LifecycleObserver(Observer):
                     UpdateRetryRecord(
                         input_event_id=event.task_id,
                         retry_id=event.retry_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                         fail_times=event.fail_times,
                         error_type=type(error).__name__,
@@ -478,7 +478,7 @@ class LifecycleObserver(Observer):
                 self._inlet.send(
                     InsertTerminationInputRecord(
                         termination_id=event.termination_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                     )
                 )
@@ -486,7 +486,7 @@ class LifecycleObserver(Observer):
                 self._inlet.send(
                     InsertTerminationMergeRecord(
                         termination_id=event.termination_id,
-                        ts=datetime.now().timestamp(),
+                        ts=event.timestamp,
                         node=event.node,
                         parent_ids=tuple(event.parent_ids),
                     )

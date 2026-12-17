@@ -60,6 +60,7 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
                 elapsed=elapsed,
                 task_id=task_id,
                 success_id=result_id,
+                timestamp=time.time(),
             )
         )
 
@@ -76,6 +77,7 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
                     input_id=downstream_input_id,
                     parent_ids=(result_id,),
                     from_node=self.get_name(),
+                    timestamp=time.time(),
                 )
             )
             downstream_envelope: TaskEnvelope[R] = TaskEnvelope(
@@ -128,6 +130,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
                 elapsed=elapsed,
                 task_id=task_id,
                 success_id=result_id,
+                timestamp=time.time(),
             )
         )
 
@@ -146,6 +149,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
                         input_id=downstream_input_id,
                         parent_ids=(result_id,),
                         from_node=self.get_name(),
+                        timestamp=time.time(),
                     )
                 )
                 downstream_envelope: TaskEnvelope[RItem] = TaskEnvelope(
@@ -199,6 +203,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
                 elapsed=elapsed,
                 task_id=task_id,
                 success_id=result_id,
+                timestamp=time.time(),
             )
         )
 
@@ -216,6 +221,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
                     input_id=downstream_input_id,
                     parent_ids=(result_id,),
                     from_node=self.get_name(),
+                    timestamp=time.time(),
                 )
             )
             downstream_envelope: TaskEnvelope[Y] = TaskEnvelope(

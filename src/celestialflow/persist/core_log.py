@@ -34,14 +34,14 @@ from .util_render import render_structure_list
 class LogRecord:
     """单条日志记录。
 
-    :param timestamp: 格式化后的时间戳
     :param level: 日志级别
     :param message: 日志消息
+    :param timestamp: 格式化后的时间戳
     """
 
-    timestamp: str
     level: str
     message: str
+    timestamp: str
 
 
 class LogSpout(BaseSpout):
@@ -149,12 +149,13 @@ class LogObserver(Observer):
         """停止后台写入循环并关闭日志文件。"""
         self._spout.stop()
 
-    def _log(self, level: str, message: str) -> None:
+    def _log(self, level: str, message: str, timestamp: float) -> None:
         """
         记录一条日志，低于当前日志级别的消息将被忽略
 
         :param level: 日志级别
         :param message: 日志消息内容
+        :param timestamp: 事件发生时的墙钟时间（秒）
         """
         level_upper = level.upper()
         if level_upper not in LEVEL_DICT:
@@ -162,9 +163,9 @@ class LogObserver(Observer):
         if LEVEL_DICT[level_upper] < LEVEL_DICT[self.log_level]:
             return
 
-        timestamp = strftime("%Y-%m-%d %H:%M:%S", localtime())
+        time_text = strftime("%Y-%m-%d %H:%M:%S", localtime(timestamp))
         self._inlet.send(
-            LogRecord(timestamp=timestamp, level=level_upper, message=message)
+            LogRecord(level=level_upper, message=message, timestamp=time_text)
         )
 
     def on_event(self, event: Event) -> None:
@@ -186,12 +187,15 @@ class LogObserver(Observer):
                 self._log(
                     "INFO",
                     f"Graph '{event.graph}' start by {event.graph_mode}. Graph structure:",
+                    event.timestamp,
                 )
                 for line in structure_list:
-                    self._log("INFO", line)
+                    self._log("INFO", line, event.timestamp)
             case GraphEndEvent():
                 self._log(
-                    "INFO", f"Graph '{event.graph}' end. Use {event.elapsed:.2f}s."
+                    "INFO",
+                    f"Graph '{event.graph}' end. Use {event.elapsed:.2f}s.",
+                    event.timestamp,
                 )
             case NodeStartEvent():
                 node_metrics = self._metrics_view.get_node_metrics(event.node)
@@ -203,7 +207,7 @@ class LogObserver(Observer):
                     + f"execute {node_inputs} tasks by "
                     + f"{event.execution_mode}-{event.max_workers}."
                 )
-                self._log("INFO", text)
+                self._log("INFO", text, event.timestamp)
             case NodeEndEvent():
                 node_metrics = self._metrics_view.get_node_metrics(event.node)
                 node_success = node_metrics.succeeded if node_metrics is not None else 0
@@ -216,25 +220,29 @@ class LogObserver(Observer):
                     + f"Use {event.elapsed:.2f}s. "
                     + f"{node_success} tasks succeeded, {node_fail} tasks failed, "
                     + f"{node_skip} tasks skipped.",
+                    event.timestamp,
                 )
             case TaskInputEvent():
-                origin = event.from_node if event.from_node is not None else "external"
+                origin = event.from_node or "external"
                 self._log(
                     "DEBUG",
                     f"In '{event.node}', Task {event.task_repr} input from {origin}. "
                     + f"[{event.input_id}*]",
+                    event.timestamp,
                 )
             case TaskSkipEvent():
                 self._log(
                     "SUCCESS",
                     f"In '{event.node}', Task {event.task_repr} skipped. "
                     + f"[{event.task_id}->{event.skip_id}*]",
+                    event.timestamp,
                 )
             case TaskStartEvent():
                 self._log(
                     "TRACE",
                     f"In '{event.node}', Task {event.task_repr} start. "
                     + f"[{event.task_id}*]",
+                    event.timestamp,
                 )
             case TaskSuccessEvent():
                 self._log(
@@ -242,6 +250,7 @@ class LogObserver(Observer):
                     f"In '{event.node}', Task {event.task_repr} succeeded. "
                     + f"Result is {event.result_repr}. Used {event.elapsed:.2f}s. "
                     + f"[{event.task_id}->{event.success_id}*]",
+                    event.timestamp,
                 )
             case TaskFailEvent():
                 exception_type = type(event.exception).__name__
@@ -251,6 +260,7 @@ class LogObserver(Observer):
                     f"In '{event.node}', Task {event.task_repr} failed and can't retry: "
                     + f"({exception_type}){exception_text}. "
                     + f"[{event.task_id}->{event.error_id}*]",
+                    event.timestamp,
                 )
             case TaskRetryEvent():
                 self._log(
@@ -259,17 +269,20 @@ class LogObserver(Observer):
                     + f"and retry after delay {event.delay_time}s: "
                     + f"({type(event.exception).__name__}). "
                     + f"[{event.task_id}*->{event.retry_id}]",
+                    event.timestamp,
                 )
             case TerminationInputEvent():
                 self._log(
                     "DEBUG",
                     f"In '{event.node}', Termination input. [{event.termination_id}*]",
+                    event.timestamp,
                 )
             case TerminationMergeEvent():
                 self._log(
                     "TRACE",
                     f"In '{event.node}', Termination merge. "
                     + f"[{event.parent_ids}->{event.termination_id}*]",
+                    event.timestamp,
                 )
             case _:
                 pass

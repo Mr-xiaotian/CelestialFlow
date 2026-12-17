@@ -21,6 +21,8 @@ def _external_input(node: str) -> TaskInputEvent:
         task_repr="(1)",
         input_id=1,
         parent_ids=(),
+        from_node="",
+        timestamp=1.0,
     )
 
 
@@ -33,6 +35,7 @@ def _upstream_input(node: str, from_node: str) -> TaskInputEvent:
         input_id=2,
         parent_ids=(1,),
         from_node=from_node,
+        timestamp=1.0,
     )
 
 
@@ -70,9 +73,9 @@ class TestMetricsObserverEvents:
         """成功/失败/跳过事件分别写入对应计数。"""
         observer = MetricsObserver()
 
-        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 1, 2))
-        observer.on_event(TaskFailEvent("a", 1, "(1)", ValueError("x"), 1, 2))
-        observer.on_event(TaskSkipEvent("a", 1, "(1)", 1, 2))
+        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 1, 2, 1.0))
+        observer.on_event(TaskFailEvent("a", 1, "(1)", ValueError("x"), 1, 2, 1.0))
+        observer.on_event(TaskSkipEvent("a", 1, "(1)", 1, 2, 1.0))
 
         metrics = observer.get_node_metrics("a")
         assert metrics is not None
@@ -92,12 +95,12 @@ class TestMetricsObserverEvents:
         assert started is not None
         assert started.running == 2
 
-        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 10, 12))
+        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 10, 12, 2.0))
         after_success = observer.get_node_metrics("a")
         assert after_success is not None
         assert after_success.running == 1
 
-        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 13))
+        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 13, 2.0))
         after_fail = observer.get_node_metrics("a")
         assert after_fail is not None
         assert after_fail.running == 0
@@ -107,7 +110,7 @@ class TestMetricsObserverEvents:
         observer = MetricsObserver()
 
         observer.on_event(TaskStartEvent("a", 1, "(1)", 10, 1.0))
-        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 12))
+        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 12, 2.0))
 
         metrics = observer.get_node_metrics("a")
         assert metrics is not None
@@ -138,7 +141,7 @@ class TestMetricsObserverGraphView:
         observer.on_event(NodeStartEvent("a", "serial", 1, 1.0))
         observer.on_event(NodeStartEvent("b", "serial", 1, 2.0))
 
-        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 1, 2))
+        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 1, 2, 1.0))
 
         a = observer.get_node_metrics("a")
         b = observer.get_node_metrics("b")

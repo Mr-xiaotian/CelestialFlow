@@ -111,6 +111,7 @@ class TaskDispatch[T, R, Y]:
                 node=self._task_node.get_name(),
                 parent_ids=parent_ids,
                 termination_id=termination_id,
+                timestamp=time.time(),
             )
         )
         return signal

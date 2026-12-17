@@ -265,7 +265,7 @@ class TestDispatchSerial:
         lifecycle_observer.start()
         try:
             lifecycle_observer.on_event(
-                TaskInputEvent(executor.get_name(), 3, "(3)", 0)
+                TaskInputEvent(executor.get_name(), 3, "(3)", 0, (), "", 1.0)
             )
             _put(executor, 3)
             _put_termination(executor)

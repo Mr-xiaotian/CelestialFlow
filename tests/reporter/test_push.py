@@ -71,7 +71,7 @@ def _fail_event(
 ) -> TaskFailEvent:
     """构造一个任务失败事件。"""
     exception = ValueError("oops") if exc is None else exc
-    return TaskFailEvent(node, task, f"({task})", exception, 1, error_id)
+    return TaskFailEvent(node, task, f"({task})", exception, 1, error_id, 1.0)
 
 
 def _start_event() -> GraphStartEvent:
@@ -79,7 +79,6 @@ def _start_event() -> GraphStartEvent:
     return GraphStartEvent(
         graph="g1",
         graph_mode="thread",
-        start_time=123.0,
         is_dag=True,
         nodes=["s1", "s2"],
         edges={"s1": ["s2"], "s2": []},
@@ -96,6 +95,7 @@ def _start_event() -> GraphStartEvent:
                 "max_workers": 4,
             },
         },
+        timestamp=123.0,
     )
 
 
@@ -150,7 +150,7 @@ def test_observer_maps_graph_end_event_to_snapshot_then_shutdown() -> None:
         session_id="g1", base_url="http://host:1", metrics_view=FakeMetricsView()
     )
 
-    observer.on_event(GraphEndEvent(graph="g1", end_time=456.0, elapsed=1.5))
+    observer.on_event(GraphEndEvent(graph="g1", elapsed=1.5, timestamp=456.0))
 
     first = _dequeue(observer)
     second = _dequeue(observer)

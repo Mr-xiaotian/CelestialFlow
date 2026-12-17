@@ -108,9 +108,9 @@ class TestExecutorObserver:
         assert len(successes) == 3
 
         assert starts[0].node == "ObserverTest"
-        assert starts[0].start_time > 0
-        assert ends[0].end_time > 0
-        assert all(event.from_node is None for event in inputs)
+        assert starts[0].timestamp > 0
+        assert ends[0].timestamp > 0
+        assert all(event.from_node == "" for event in inputs)
         assert all(event.parent_ids == () for event in inputs)
         assert observer.events[-1] is ends[0]
 
@@ -142,7 +142,7 @@ class TestExecutorObserver:
         assert start.task_repr == "(21)"
         assert start.node == "StartPayload"
         assert start.task_id == input_event.input_id == success.task_id
-        assert start.start_time > 0
+        assert start.timestamp > 0
         assert observer.events.index(input_event) < observer.events.index(start)
         assert observer.events.index(start) < observer.events.index(success)
 
@@ -257,7 +257,7 @@ class TestExecutorObserver:
         graph.run({"up": [1, 2]})
 
         inputs = _only(observer.events, TaskInputEvent)
-        upstream_inputs = [event for event in inputs if event.from_node is not None]
+        upstream_inputs = [event for event in inputs if event.from_node != ""]
         successes = {
             event.success_id: event
             for event in _only(observer.events, TaskSuccessEvent)
@@ -475,7 +475,7 @@ class TestGraphObserver:
             (event.node, event.from_node)
             for event in _only(observer.events, TaskInputEvent)
         ]
-        assert sources.count(("up", None)) == 2
+        assert sources.count(("up", "")) == 2
         assert sources.count(("down", "up")) == 2
         assert len(_only(observer.events, TaskSuccessEvent)) == 4
 
@@ -513,7 +513,7 @@ class TestGraphObserver:
         late = RecordingObserver()
         graph.add_observer(late)
         node.observers.on_event(
-            TaskSuccessEvent("only", 1, "(1)", 2, "(2)", 0.0, 1, 2)
+            TaskSuccessEvent("only", 1, "(1)", 2, "(2)", 0.0, 1, 2, 1.0)
         )
 
         assert len(_only(late.events, TaskSuccessEvent)) == 1
@@ -554,10 +554,10 @@ class TestGraphObserver:
         assert starts[0].source_nodes == ["only"]
         assert starts[0].node_meta["only"]["class_name"] == "TaskExecutor"
         assert starts[0].is_dag is True
-        assert starts[0].start_time > 0
+        assert starts[0].timestamp > 0
         assert len(ends) == 1
         assert ends[0].graph == "graph_event_observer"
-        assert ends[0].end_time > 0
+        assert ends[0].timestamp > 0
 
     def test_structure_supports_graph_observer(self):
         """结构类（TaskChain）同样支持图级观察者"""

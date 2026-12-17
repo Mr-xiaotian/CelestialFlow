@@ -24,7 +24,6 @@ class TestLogPersistence:
                 GraphStartEvent(
                     graph="test_graph",
                     graph_mode="thread",
-                    start_time=1.0,
                     is_dag=True,
                     nodes=["node"],
                     edges={"node": []},
@@ -36,11 +35,12 @@ class TestLogPersistence:
                             "max_workers": 1,
                         }
                     },
+                    timestamp=1.0,
                 )
             )
             observer.on_event(
                 TaskRetryEvent(
-                    "func", None, "hello world", ValueError("oops"), 1, 0.0, 0, 2
+                    "func", None, "hello world", ValueError("oops"), 1, 0.0, 0, 2, 1.0
                 )
             )
             observer.on_event(GraphEndEvent("test_graph", 2.0, 1.0))
@@ -72,7 +72,7 @@ class TestLogPersistence:
         observer.start()
         try:
             observer.on_event(
-                TaskSkipEvent("node", "hello world", "hello world", 7, 8)
+                TaskSkipEvent("node", "hello world", "hello world", 7, 8, 1.0)
             )
             wait_until(
                 lambda: observer.log_path.exists()

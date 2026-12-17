@@ -28,19 +28,21 @@ class TestLifecyclePersistence:
         observer.start()
         try:
             observer.on_event(
-                TaskInputEvent("s1", "data1", "(data1)", 1)
+                TaskInputEvent("s1", "data1", "(data1)", 1, (), "", 1.0)
             )
             observer.on_event(
                 TaskFailEvent(
-                    "s1", "data1", "(data1)", ValueError("oops"), 1, 21
+                    "s1", "data1", "(data1)", ValueError("oops"), 1, 21, 1.0
                 )
             )
 
             observer.on_event(
-                TaskInputEvent("s2", "data2", "(data2)", 2)
+                TaskInputEvent("s2", "data2", "(data2)", 2, (), "", 2.0)
             )
             observer.on_event(
-                TaskSuccessEvent("s2", "data2", "(data2)", "ok2", "(ok2)", 0.0, 2, 3)
+                TaskSuccessEvent(
+                    "s2", "data2", "(data2)", "ok2", "(ok2)", 0.0, 2, 3, 2.0
+                )
             )
         finally:
             observer.stop()
@@ -103,16 +105,20 @@ class TestLifecyclePersistence:
         observer.start()
         try:
             observer.on_event(
-                TaskInputEvent("s1", "task1", "(task1)", 1)
+                TaskInputEvent("s1", "task1", "(task1)", 1, (), "", 1.0)
             )
             observer.on_event(
-                TaskSuccessEvent("s1", "task1", "(task1)", 100, "(100)", 0.0, 1, 2)
+                TaskSuccessEvent(
+                    "s1", "task1", "(task1)", 100, "(100)", 0.0, 1, 2, 1.0
+                )
             )
             observer.on_event(
-                TaskInputEvent("s2", "task2", "(task2)", 3)
+                TaskInputEvent("s2", "task2", "(task2)", 3, (), "", 2.0)
             )
             observer.on_event(
-                TaskSuccessEvent("s2", "task2", "(task2)", 200, "(200)", 0.0, 3, 4)
+                TaskSuccessEvent(
+                    "s2", "task2", "(task2)", 200, "(200)", 0.0, 3, 4, 2.0
+                )
             )
         finally:
             observer.stop()
@@ -129,7 +135,7 @@ class TestLifecyclePersistence:
         try:
             # 重试后最终成功：错误信息应在晋升 success 时清空
             observer.on_event(
-                TaskInputEvent("s1", "retry_ok", "(retry_ok)", 1)
+                TaskInputEvent("s1", "retry_ok", "(retry_ok)", 1, (), "", 1.0)
             )
             observer.on_event(
                 TaskRetryEvent(
@@ -141,6 +147,7 @@ class TestLifecyclePersistence:
                     0.0,
                     1,
                     retry_id=11,
+                    timestamp=1.0,
                 )
             )
             observer.on_event(
@@ -153,17 +160,18 @@ class TestLifecyclePersistence:
                     0.0,
                     1,
                     retry_id=12,
+                    timestamp=1.0,
                 )
             )
             observer.on_event(
                 TaskSuccessEvent(
-                    "s1", "retry_ok", "(retry_ok)", "ok", "(ok)", 0.0, 1, 3
+                    "s1", "retry_ok", "(retry_ok)", "ok", "(ok)", 0.0, 1, 3, 1.0
                 )
             )
 
             # 重试后最终失败：保留最新错误信息
             observer.on_event(
-                TaskInputEvent("s2", "retry_fail", "(retry_fail)", 2)
+                TaskInputEvent("s2", "retry_fail", "(retry_fail)", 2, (), "", 2.0)
             )
             observer.on_event(
                 TaskRetryEvent(
@@ -175,6 +183,7 @@ class TestLifecyclePersistence:
                     0.0,
                     2,
                     retry_id=13,
+                    timestamp=2.0,
                 )
             )
             observer.on_event(
@@ -187,6 +196,7 @@ class TestLifecyclePersistence:
                     0.0,
                     2,
                     retry_id=14,
+                    timestamp=2.0,
                 )
             )
             observer.on_event(
@@ -197,6 +207,7 @@ class TestLifecyclePersistence:
                     ValueError("final boom"),
                     2,
                     22,
+                    2.0,
                 )
             )
         finally:
@@ -238,16 +249,18 @@ class TestLifecyclePersistence:
         observer.start()
         try:
             observer.on_event(
-                TaskInputEvent("s1", "skip_me", "(skip_me)", 1)
+                TaskInputEvent("s1", "skip_me", "(skip_me)", 1, (), "", 1.0)
             )
             observer.on_event(
-                TaskSkipEvent("s1", "skip_me", "(skip_me)", 1, 31)
+                TaskSkipEvent("s1", "skip_me", "(skip_me)", 1, 31, 1.0)
             )
             observer.on_event(
-                TaskInputEvent("s2", "run_me", "(run_me)", 2)
+                TaskInputEvent("s2", "run_me", "(run_me)", 2, (), "", 2.0)
             )
             observer.on_event(
-                TaskSuccessEvent("s2", "run_me", "(run_me)", "ok", "(ok)", 0.0, 2, 3)
+                TaskSuccessEvent(
+                    "s2", "run_me", "(run_me)", "ok", "(ok)", 0.0, 2, 3, 2.0
+                )
             )
         finally:
             observer.stop()
@@ -275,9 +288,9 @@ class TestLifecyclePersistence:
 
         observer.start()
         try:
-            observer.on_event(TerminationInputEvent("s1", 41))
-            observer.on_event(TerminationInputEvent("s1", 42))
-            observer.on_event(TerminationMergeEvent("s2", [41, 42], 50))
+            observer.on_event(TerminationInputEvent("s1", 41, 1.0))
+            observer.on_event(TerminationInputEvent("s1", 42, 1.0))
+            observer.on_event(TerminationMergeEvent("s2", [41, 42], 50, 2.0))
         finally:
             observer.stop()
 

@@ -469,12 +469,12 @@ class TaskGraph:
             GraphStartEvent(
                 graph=self.name,
                 graph_mode=self.graph_mode,
-                start_time=time.time(),
                 is_dag=self.is_dag(),
                 nodes=self.get_nodes(),
                 edges=self.get_edges(),
                 source_nodes=self.get_source_nodes(),
                 node_meta=self.get_node_meta(),
+                timestamp=time.time(),
             )
         )
 
@@ -501,8 +501,8 @@ class TaskGraph:
             self.observers.on_event(
                 GraphEndEvent(
                     graph=self.name,
-                    end_time=time.time(),
                     elapsed=time.perf_counter() - start_perf,
+                    timestamp=time.time(),
                 )
             )
         except Exception as exception:

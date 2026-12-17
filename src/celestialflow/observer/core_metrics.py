@@ -115,8 +115,8 @@ class MetricsObserver(Observer):
         接收并处理观测事件。
 
         - ``NodeStartEvent`` / ``NodeEndEvent``：维护节点状态与起止时间；
-        - ``TaskInputEvent``：外部注入只增加接收方的外部输入计数；上游投递同时增加
-          接收方的上游计数与来源方的下游计数；
+        - ``TaskInputEvent``：外部注入（``from_node`` 为空字符串）只增加接收方的
+          外部输入计数；上游投递同时增加接收方的上游计数与来源方的下游计数；
         - ``TaskSkipEvent``：累加跳过计数；
         - ``TaskStartEvent``：按 ``task_id`` 登记执行中的任务；
         - ``TaskSuccessEvent`` / ``TaskFailEvent``：结束对应任务的执行中状态并累加对应计数。
@@ -128,17 +128,17 @@ class MetricsObserver(Observer):
                 with self._lock:
                     self._ensure(event.node)
                     self._status[event.node] = NodeStatus.RUNNING
-                    self._start_time[event.node] = event.start_time
+                    self._start_time[event.node] = event.timestamp
                     self._end_time[event.node] = 0.0
             case NodeEndEvent():
                 with self._lock:
                     self._ensure(event.node)
                     self._status[event.node] = NodeStatus.STOPPED
-                    self._end_time[event.node] = event.end_time
+                    self._end_time[event.node] = event.timestamp
             case TaskInputEvent():
                 with self._lock:
                     self._ensure(event.node)
-                    if event.from_node is None:
+                    if event.from_node == "":
                         self._external[event.node] += 1
                     else:
                         self._ensure(event.from_node)
