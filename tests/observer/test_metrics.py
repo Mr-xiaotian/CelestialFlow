@@ -7,6 +7,7 @@ from celestialflow.observer import (
     TaskFailEvent,
     TaskInputEvent,
     TaskSkipEvent,
+    TaskStartEvent,
     TaskSuccessEvent,
 )
 from celestialflow.runtime.util_types import NodeStatus
@@ -79,6 +80,39 @@ class TestMetricsObserverEvents:
         assert metrics.failed == 1
         assert metrics.skipped == 1
         assert metrics.processed == 3
+        assert metrics.running == 0
+
+    def test_start_and_terminal_events_update_running_count(self):
+        """开始事件登记执行中任务，成功/失败结束对应任务的执行中状态。"""
+        observer = MetricsObserver()
+
+        observer.on_event(TaskStartEvent("a", 1, "(1)", 10, 1.0))
+        observer.on_event(TaskStartEvent("a", 2, "(2)", 11, 1.0))
+        started = observer.get_node_metrics("a")
+        assert started is not None
+        assert started.running == 2
+
+        observer.on_event(TaskSuccessEvent("a", 1, "(1)", 2, "(2)", 0.0, 10, 12))
+        after_success = observer.get_node_metrics("a")
+        assert after_success is not None
+        assert after_success.running == 1
+
+        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 13))
+        after_fail = observer.get_node_metrics("a")
+        assert after_fail is not None
+        assert after_fail.running == 0
+
+    def test_terminal_without_start_does_not_affect_running_tasks(self):
+        """未开始任务的失败事件不会扣减其他执行中任务的计数。"""
+        observer = MetricsObserver()
+
+        observer.on_event(TaskStartEvent("a", 1, "(1)", 10, 1.0))
+        observer.on_event(TaskFailEvent("a", 2, "(2)", ValueError("x"), 11, 12))
+
+        metrics = observer.get_node_metrics("a")
+        assert metrics is not None
+        assert metrics.running == 1
+        assert metrics.failed == 1
 
     def test_node_status_transitions(self):
         """节点启停事件应维护运行状态。"""

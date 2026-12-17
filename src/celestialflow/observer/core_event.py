@@ -71,6 +71,24 @@ class TaskInputEvent(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class TaskSkipEvent(Event):
+    """任务跳过事件。
+
+    :param node: 节点名称
+    :param task: 原始任务数据
+    :param task_repr: 任务的可读表示
+    :param task_id: 任务输入事件 ID
+    :param skip_id: 跳过事件 ID
+    """
+
+    node: str
+    task: Any
+    task_repr: str
+    task_id: int
+    skip_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class TaskStartEvent(Event):
     """任务开始事件。
 
@@ -133,24 +151,6 @@ class TaskFailEvent(Event):
     exception: Exception
     task_id: int
     error_id: int
-
-
-@dataclass(frozen=True, slots=True)
-class TaskSkipEvent(Event):
-    """任务跳过事件。
-
-    :param node: 节点名称
-    :param task: 原始任务数据
-    :param task_repr: 任务的可读表示
-    :param task_id: 任务输入事件 ID
-    :param skip_id: 跳过事件 ID
-    """
-
-    node: str
-    task: Any
-    task_repr: str
-    task_id: int
-    skip_id: int
 
 
 @dataclass(frozen=True, slots=True)

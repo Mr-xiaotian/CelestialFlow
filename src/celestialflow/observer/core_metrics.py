@@ -11,6 +11,7 @@ from .core_event import (
     TaskFailEvent,
     TaskInputEvent,
     TaskSkipEvent,
+    TaskStartEvent,
     TaskSuccessEvent,
 )
 from .core_observer import Observer
@@ -22,8 +23,9 @@ class MetricsObserver(Observer):
     持有任务图中每个节点的计数、状态与运行起始时间，并作为观察者从事件中写入：
 
     - 节点生命周期：``NodeStartEvent`` / ``NodeEndEvent`` 维护节点状态；
-    - 任务事件：``TaskInputEvent`` 区分外部注入与上游投递，``TaskSuccessEvent`` /
-      ``TaskFailEvent`` / ``TaskSkipEvent`` 累加对应计数。
+    - 任务事件：``TaskInputEvent`` 区分外部注入与上游投递，``TaskStartEvent`` 按
+      ``task_id`` 登记执行中的任务，``TaskSuccessEvent`` / ``TaskFailEvent`` 结束对应任务的
+      执行中状态并累加对应计数，``TaskSkipEvent`` 累加跳过计数。
 
     存储格随首个事件按需建立，边计数亦由实际任务流向增量写入，因此不依赖建图期的
     结构事件；上游投递会同时写入接收方的上游计数与来源方的下游计数，无需在节点间
@@ -41,10 +43,11 @@ class MetricsObserver(Observer):
         self._status: dict[str, NodeStatus] = {}
         self._start_time: dict[str, float] = {}
         self._end_time: dict[str, float] = {}
-        self._external: dict[str, int] = {}
+        self._skip: dict[str, int] = {}
         self._success: dict[str, int] = {}
         self._fail: dict[str, int] = {}
-        self._skip: dict[str, int] = {}
+        self._running: dict[str, set[int]] = {}
+        self._external: dict[str, int] = {}
         self._upstream: dict[str, dict[str, int]] = {}
         self._downstream: dict[str, dict[str, int]] = {}
 
@@ -56,13 +59,17 @@ class MetricsObserver(Observer):
 
         :param node: 节点名称
         """
+        # 节点自身情况
         self._status.setdefault(node, NodeStatus.NOT_STARTED)
         self._start_time.setdefault(node, 0.0)
         self._end_time.setdefault(node, 0.0)
-        self._external.setdefault(node, 0)
+
+        # 任务执行情况
+        self._skip.setdefault(node, 0)
         self._success.setdefault(node, 0)
         self._fail.setdefault(node, 0)
-        self._skip.setdefault(node, 0)
+        self._running.setdefault(node, set())
+        self._external.setdefault(node, 0)
         self._upstream.setdefault(node, {})
         self._downstream.setdefault(node, {})
 
@@ -77,10 +84,11 @@ class MetricsObserver(Observer):
         upstream_input = sum(upstream_counts.values())
         input_total = external_input + upstream_input
 
+        skipped = self._skip[node]
         succeeded = self._success[node]
         failed = self._fail[node]
-        skipped = self._skip[node]
-        processed = succeeded + failed + skipped
+        processed = skipped + succeeded + failed
+        running = len(self._running[node])
 
         return NodeMetrics(
             node=node,
@@ -90,11 +98,12 @@ class MetricsObserver(Observer):
             external_input=external_input,
             upstream_input=upstream_input,
             input_total=input_total,
+            skipped=skipped,
             succeeded=succeeded,
             failed=failed,
-            skipped=skipped,
             processed=processed,
             pending=max(0, input_total - processed),
+            running=running,
             upstream_counts=dict(upstream_counts),
             downstream_counts=dict(self._downstream[node]),
         )
@@ -108,7 +117,9 @@ class MetricsObserver(Observer):
         - ``NodeStartEvent`` / ``NodeEndEvent``：维护节点状态与起止时间；
         - ``TaskInputEvent``：外部注入只增加接收方的外部输入计数；上游投递同时增加
           接收方的上游计数与来源方的下游计数；
-        - ``TaskSuccessEvent`` / ``TaskFailEvent`` / ``TaskSkipEvent``：累加对应计数。
+        - ``TaskStartEvent``：按 ``task_id`` 登记执行中的任务；
+        - ``TaskSuccessEvent`` / ``TaskFailEvent``：结束对应任务的执行中状态并累加对应计数；
+        - ``TaskSkipEvent``：累加跳过计数。
 
         :param event: 任意观测事件
         """
@@ -137,18 +148,24 @@ class MetricsObserver(Observer):
                         self._downstream[event.from_node][event.node] = (
                             self._downstream[event.from_node].get(event.node, 0) + 1
                         )
-            case TaskSuccessEvent():
-                with self._lock:
-                    self._ensure(event.node)
-                    self._success[event.node] += 1
-            case TaskFailEvent():
-                with self._lock:
-                    self._ensure(event.node)
-                    self._fail[event.node] += 1
             case TaskSkipEvent():
                 with self._lock:
                     self._ensure(event.node)
                     self._skip[event.node] += 1
+            case TaskStartEvent():
+                with self._lock:
+                    self._ensure(event.node)
+                    self._running[event.node].add(event.task_id)
+            case TaskSuccessEvent():
+                with self._lock:
+                    self._ensure(event.node)
+                    self._running[event.node].discard(event.task_id)
+                    self._success[event.node] += 1
+            case TaskFailEvent():
+                with self._lock:
+                    self._ensure(event.node)
+                    self._running[event.node].discard(event.task_id)
+                    self._fail[event.node] += 1
             case _:
                 pass
 

@@ -18,6 +18,7 @@ from ..observer import (
     TaskInputEvent,
     TaskRetryEvent,
     TaskSkipEvent,
+    TaskStartEvent,
     TaskSuccessEvent,
     TerminationInputEvent,
     TerminationMergeEvent,
@@ -172,7 +173,7 @@ class LogObserver(Observer):
 
         - 图级：记录启动结构信息与结束耗时；
         - 节点级：记录节点启停与执行统计；
-        - 任务级：记录输入、成功、失败、跳过与重试；
+        - 任务级：记录输入、开始、成功、失败、跳过与重试；
         - 终止信号：记录输入与合并。
 
         :param event: 任意观测事件
@@ -223,6 +224,18 @@ class LogObserver(Observer):
                     f"In '{event.node}', Task {event.task_repr} input from {origin}. "
                     + f"[{event.input_id}*]",
                 )
+            case TaskSkipEvent():
+                self._log(
+                    "SUCCESS",
+                    f"In '{event.node}', Task {event.task_repr} skipped. "
+                    + f"[{event.task_id}->{event.skip_id}*]",
+                )
+            case TaskStartEvent():
+                self._log(
+                    "TRACE",
+                    f"In '{event.node}', Task {event.task_repr} start. "
+                    + f"[{event.task_id}*]",
+                )
             case TaskSuccessEvent():
                 self._log(
                     "SUCCESS",
@@ -238,12 +251,6 @@ class LogObserver(Observer):
                     f"In '{event.node}', Task {event.task_repr} failed and can't retry: "
                     + f"({exception_type}){exception_text}. "
                     + f"[{event.task_id}->{event.error_id}*]",
-                )
-            case TaskSkipEvent():
-                self._log(
-                    "SUCCESS",
-                    f"In '{event.node}', Task {event.task_repr} skipped. "
-                    + f"[{event.task_id}->{event.skip_id}*]",
                 )
             case TaskRetryEvent():
                 self._log(

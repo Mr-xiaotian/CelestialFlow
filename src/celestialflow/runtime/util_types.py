@@ -129,11 +129,12 @@ class NodeMetrics:
     :param external_input: 外部注入任务数
     :param upstream_input: 上游提供任务数
     :param input_total: 输入任务总数（外部注入与上游提供之和）
+    :param skipped: 跳过任务数
     :param succeeded: 成功任务数
     :param failed: 失败任务数
-    :param skipped: 跳过任务数
     :param processed: 已处理任务数（成功 + 失败 + 跳过）
-    :param pending: 待处理任务数
+    :param pending: 待处理任务数（输入任务总数 - 已处理任务数）
+    :param running: 正在执行的任务数（已开始且尚未成功或失败，包含重试等待）
     :param upstream_counts: 各上游节点提供的任务数量映射
     :param downstream_counts: 发往各下游节点的任务数量映射
     """
@@ -145,11 +146,12 @@ class NodeMetrics:
     external_input: int
     upstream_input: int
     input_total: int
+    skipped: int
     succeeded: int
     failed: int
-    skipped: int
     processed: int
     pending: int
+    running: int
     upstream_counts: dict[str, int]
     downstream_counts: dict[str, int]
 
