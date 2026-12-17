@@ -4,6 +4,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.ruff_cache/
 
 # ===============================
 # Virtual environments
@@ -47,6 +48,7 @@ logs/
 # ===============================
 .vscode/
 .idea/
+.zed/
 *.swp
 *.swo
 
@@ -70,6 +72,7 @@ node_modules/
 # Agent
 # ===============================
 .claude
+.crush/
 
 # ===============================
 # Misc
