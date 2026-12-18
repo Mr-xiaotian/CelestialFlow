@@ -1,6 +1,6 @@
 # CelestialFlow ——一个轻量级、可并行、基于图结构的 Python 任务调度框架
 
-> 📅 最后更新日期: 2026/11/28
+> 📅 最后更新日期: 2026/12/18
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Mr-xiaotian/CelestialFlow/main/img/logo.png" width="1080" alt="CelestialFlow Logo">
@@ -250,14 +250,14 @@ flowchart TD
 ## 文件结构（File Structure）
 
 ```
-📁 CelestialFlow	(769MB 928KB 138B)
-    📁 bench           	(361KB 634B)
+📁 CelestialFlow	(754MB 160KB 264B)
+    📁 bench           	(362KB 318B)
         📁 [1项排除的目录]                  	(236KB 964B)
         🐍 bench_datastructures.py          	(6KB 690B)
         🐍 bench_execution_mode.py          	(2KB 707B)
-        🐍 bench_funnel_vs_lock.py          	(21KB 885B)
+        🐍 bench_funnel_vs_lock.py          	(22KB 680B)
         🐍 bench_futures_memory.py          	(2KB 269B)
-        🐍 bench_gil_vs_nogil.py            	(10KB 524B)
+        🐍 bench_gil_vs_nogil.py            	(10KB 415B)
         🐍 bench_graph_mode.py              	(8KB 723B)
         🐍 bench_hash.py                    	(7KB 67B)
         🐍 bench_hash_container.py          	(3KB 1009B)
@@ -267,29 +267,29 @@ flowchart TD
         🐍 bench_lock_overhead.py           	(9KB 421B)
         🐍 bench_mpqueue_vs_shared_memory.py	(13KB 127B)
         🐍 bench_observer.py                	(6KB 657B)
-        🐍 bench_persist_spout.py           	(4KB 109B)
+        🐍 bench_persist_spout.py           	(4KB 107B)
         🐍 bench_queue.py                   	(5KB 857B)
         🐍 bench_requests.py                	(6KB 813B)
         🐍 bench_tqdm.py                    	(1KB 235B)
         🐍 bench_utils.py                   	(543B)
-    📁 demo            	(819KB 210B)
+    📁 demo            	(819KB 50B)
         📁 [4项排除的目录]   	(759KB 220B)
         🐍 demo_ctree.py     	(6KB 985B)
         🐍 demo_executor.py  	(1KB 557B)
-        🐍 demo_funnel.py    	(2KB 286B)
+        🐍 demo_funnel.py    	(2KB 366B)
         🐍 demo_graph.py     	(2KB 481B)
         🐍 demo_network.py   	(3KB 756B)
         🐍 demo_nodes.py     	(3KB 770B)
         🐍 demo_observer.py  	(2KB 445B)
         🐍 demo_redis.py     	(8KB 808B)
-        🐍 demo_skip_dedup.py	(6KB 271B)
+        🐍 demo_skip_dedup.py	(6KB 31B)
         🐍 demo_structure.py 	(8KB 59B)
         🐍 demo_utils.py     	(5KB 215B)
         🐍 demo_web.py       	(8KB 501B)
-    📁 docs            	(2MB 875KB 757B)
-        📁 en[已折叠]   	(936KB 498B)
-        📁 ja[已折叠]   	(1MB 55KB 767B)
-        📁 zh-CN[已折叠]	(907KB 516B)
+    📁 docs            	(3MB 29KB 486B)
+        📁 en[已折叠]   	(1017KB 419B)
+        📁 ja[已折叠]   	(1MB 149KB 681B)
+        📁 zh-CN[已折叠]	(910KB 410B)
     📁 experiments     	(7KB 677B)
         📁 [1项排除的目录]       	(4KB 656B)
         🐍 experiment_networkx.py	(1KB 908B)
@@ -299,60 +299,59 @@ flowchart TD
         📷 logo(old).png       	(836KB 542B)
         📷 logo.png            	(122KB 747B)
         📷 scc_condensation.svg	(17KB 1B)
-    📁 src             	(1MB 727KB 802B)
-        📁 celestialflow[已折叠]	(1MB 708KB 40B)
-        📁 [1项排除的目录]      	(19KB 762B)
-    📁 tests           	(3MB 831KB 542B)
-        📁 assembly[已折叠] 	(82KB 902B)
-        📁 benchmark[已折叠]	(100KB 208B)
-        📁 funnel[已折叠]   	(119KB 944B)
-        📁 graph[已折叠]    	(1MB 35KB 294B)
-        📁 node[已折叠]     	(710KB 500B)
-        📁 observer[已折叠] 	(242KB 1018B)
-        📁 persist[已折叠]  	(319KB 306B)
-        📁 reporter[已折叠] 	(253KB 84B)
-        📁 runtime[已折叠]  	(328KB 572B)
+    📁 src             	(1MB 740KB 308B)
+        📁 celestialflow[已折叠]	(1MB 719KB 342B)
+        📁 [1项排除的目录]      	(20KB 990B)
+    📁 tests           	(3MB 839KB 598B)
+        📁 assembly[已折叠] 	(83KB 251B)
+        📁 benchmark[已折叠]	(100KB 651B)
+        📁 display[已折叠]  	(1019B)
+        📁 funnel[已折叠]   	(120KB 55B)
+        📁 graph[已折叠]    	(1MB 36KB 27B)
+        📁 node[已折叠]     	(715KB 332B)
+        📁 observer[已折叠] 	(245KB 530B)
+        📁 persist[已折叠]  	(320KB 209B)
+        📁 reporter[已折叠] 	(253KB 90B)
+        📁 runtime[已折叠]  	(325KB 655B)
         📁 ticker[已折叠]   	(148KB 268B)
         📁 [3项排除的目录]  	(536KB 268B)
-        🐍 conftest.py      	(2KB 298B)
-    📁 [12项排除的目录]	(754MB 376KB 280B)
+        🐍 conftest.py      	(2KB 339B)
+    📁 [13项排除的目录]	(738MB 425KB 528B)
     ❓ .env            	(484B)
-    ❓ .gitignore      	(1KB 315B)
+    ❓ .gitignore      	(1KB 345B)
     📝 AGENTS.md       	(2KB 800B)
     ❓ LICENSE         	(1KB 65B)
     ❓ Makefile        	(149B)
     ⚙️ pyproject.toml  	(2KB 624B)
-    📝 README.md       	(17KB 908B)
-    🔒 uv.lock         	(126KB 841B)
+    📝 README.md       	(17KB 988B)
+    🔒 uv.lock         	(134KB 770B)
 ```
 <p align="center">
-  <em>celestial-flow 3.3.5</em>
+  <em>celestial-flow 3.3.6</em>
 </p>
 
-(该视图由我的另一个项目[CelestialVault](https://github.com/Mr-xiaotian/CelestialVault)中inst_file.FileTree.print_tree()生成。转换为图片则借助[Carbon](https://carbon.now.sh)。)
+(该视图由我的另一个项目[CelestialVault](https://github.com/Mr-xiaotian/CelestialVault)中inst_file.FileTree.print_tree()生成。)
 
 ## 版本日志（Version Log）
-- 3.3.5
+- 3.5.6
   - feat:
-    - [IMPORTANT] 在lifecycle的sqlite中多添加 `event` 与 `parent_evnet` 两张表
-      - 用于在无外部 `celestiaftree` 的情况下记录事件因果关系
-    - `graph` 和 `node` 中都可以通过 `add_ticker` 来自主添加 `Ticker`, 并且在 `*.run` 中新添 `interval` 用于控制 `TickerClock` 的基本间隔
-    - `clone_executor` 改名 `clone_node`, 现在可以克隆任意node
+    - `node` 中新添 `delay_func` 属性, 输入任务错误次数, 输出等待时间
+      - 可以在爬虫中实现指数退避了
+    - 在 `node` / `graph` 中添加 `get_metrics` 方法
+      - 不用每次都 `observers.find(MetricsObserver)`
+    - 添加新的 observer.event `TaskStartEvent`, 记录任务开始运行
+      - 同时在 `LogObserver` 和 `MetricsObserver` 中添加对应事件的处理
+      - 可以很方便的了解每个节点当前的运行任务数量
+    - 在每个 observer.event 中添加 `timestamp` 属性
+      - 并删除原有的一些时间戳属性, 例如: `start_time` 之类
   - refactor:
-    - [IMPORTANT] 大幅重构整个 `ticker` 
-      - 目前 `TickerHub` 继承于 `Ticker`, 两者都不负责计时, 而是由单独的 `TickerClock` 来计时与唤醒 `Ticker`
-    - 将两个运行时控制函数 `run_graph_resources/run_node_resources` 改名为 `run_local_resources/run_reporting_resources`, 以更贴合使用场景
-    - 在 `observer/ticker` 中添加 `start/end` 方法以控制资源启动与关闭
-    - 添加 `PushObserver` 来统一管理相关的 `spout/inlet`
-      - 如同上个版本的 `log` 与 `lifecycle`
-    - 不再为了处理graph结束时的最后一轮上报snapshot而将snapshot ticker强行添加 `observer` 特性, 而是在push observer中自主调用 `MetricObserver` 来完成上报
-    - `TaskInputEvent` 事件中添加 `parent_ids` 属性
-    - 将lifecycle中原有 `records` 表改名 `status`, 并将原有的 `event_id` 属性拆为 `input_event_id` 与 `currect_event_id`
-  - fix:
-    - 修复bench函数因为新加入参数而无法运行的问题
-  - chore:
-    - 添加 `demo_ctree` 用于展示如何使用 `celestialtree` 库来外部记录事件
-    - 在 `bench_graph_mode` 中添加 `bench_graph_3`, 用以展示新 `clone_node`
+    - 重新规整了所有命名的前下划线
+    - 将 `PrintObserver` 移到单独的 `display/` 中
+      - 之后会添加更多无外部依赖的 dispaly observer
+    - 将 `node` 中原本纷繁错乱的几个任务结果处理函数的命名统一为 `on_task_*`
+      - 这是observer中 `on_event` 命名统一前的任务类事件处理方法的名称, 这里借尸还魂
+      - 原本的名字用了好久, 还是gpt4推荐的名字
+    - 删除一些随着重构已经没用的代码
 
 更多过往日志可看:
 

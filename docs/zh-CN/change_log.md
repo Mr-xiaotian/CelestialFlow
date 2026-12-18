@@ -1,6 +1,6 @@
 # 更新日志（Change Log）
 
-> 📅 最后更新日期: 2026/11/28
+> 📅 最后更新日期: 2026/12/18
 
 - 2021: 建立一个支持多线程与单线程处理函数的类
 - 2023: 在 GPT-4 帮助下添加多进程与协程运行模式
@@ -562,3 +562,22 @@
   - chore:
     - 添加 `demo_ctree` 用于展示如何使用 `celestialtree` 库来外部记录事件
     - 在 `bench_graph_mode` 中添加 `bench_graph_3`, 用以展示新 `clone_node`
+- 3.5.6
+  - feat:
+    - `node` 中新添 `delay_func` 属性, 输入任务错误次数, 输出等待时间
+      - 可以在爬虫中实现指数退避了
+    - 在 `node` / `graph` 中添加 `get_metrics` 方法
+      - 不用每次都 `observers.find(MetricsObserver)`
+    - 添加新的 observer.event `TaskStartEvent`, 记录任务开始运行
+      - 同时在 `LogObserver` 和 `MetricsObserver` 中添加对应事件的处理
+      - 可以很方便的了解每个节点当前的运行任务数量
+    - 在每个 observer.event 中添加 `timestamp` 属性
+      - 并删除原有的一些时间戳属性, 例如: `start_time` 之类
+  - refactor:
+    - 重新规整了所有命名的前下划线
+    - 将 `PrintObserver` 移到单独的 `display/` 中
+      - 之后会添加更多无外部依赖的 dispaly observer
+    - 将 `node` 中原本纷繁错乱的几个任务结果处理函数的命名统一为 `on_task_*`
+      - 这是observer中 `on_event` 命名统一前的任务类事件处理方法的名称, 这里借尸还魂
+      - 原本的名字用了好久, 还是gpt4推荐的名字
+    - 删除一些随着重构已经没用的代码
