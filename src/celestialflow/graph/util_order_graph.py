@@ -76,7 +76,6 @@ class OrderGraph:
         """
         return tuple(self._out.get(name, ()))
 
-
     def __repr__(self) -> str:
         n = len(self._out)
         e = sum(len(t) for t in self._out.values())

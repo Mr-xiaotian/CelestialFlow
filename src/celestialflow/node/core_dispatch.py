@@ -126,7 +126,9 @@ class TaskDispatch[T, R, Y]:
         try:
             task: T = task_envelope.get_task()
 
-            if self._task_node.skip_func is not None and self._task_node.skip_func(task):
+            if self._task_node.skip_func is not None and self._task_node.skip_func(
+                task
+            ):
                 self._task_node.on_task_skip(task_envelope)
                 return
 
@@ -137,9 +139,7 @@ class TaskDispatch[T, R, Y]:
                 try:
                     start_perf = time.perf_counter()
                     result: R = self._call_sync(task)
-                    self._task_node.on_task_success(
-                        task_envelope, result, start_perf
-                    )
+                    self._task_node.on_task_success(task_envelope, result, start_perf)
                     return
                 except Exception as exception:
                     if fail_times > max_retries or not isinstance(
@@ -153,7 +153,9 @@ class TaskDispatch[T, R, Y]:
                     delay_time = 0.0
                     if self._task_node.delay_func is not None:
                         delay_time = self._task_node.delay_func(fail_times)
-                    self._task_node.on_task_retry(task_envelope, exception, fail_times, delay_time)
+                    self._task_node.on_task_retry(
+                        task_envelope, exception, fail_times, delay_time
+                    )
                     if delay_time > 0:
                         time.sleep(delay_time)
 
@@ -169,7 +171,9 @@ class TaskDispatch[T, R, Y]:
         try:
             task: T = task_envelope.get_task()
 
-            if self._task_node.skip_func is not None and self._task_node.skip_func(task):
+            if self._task_node.skip_func is not None and self._task_node.skip_func(
+                task
+            ):
                 self._task_node.on_task_skip(task_envelope)
                 return
 
@@ -180,9 +184,7 @@ class TaskDispatch[T, R, Y]:
                 try:
                     start_perf = time.perf_counter()
                     result: R = await self._call_async(task)
-                    self._task_node.on_task_success(
-                        task_envelope, result, start_perf
-                    )
+                    self._task_node.on_task_success(task_envelope, result, start_perf)
                     return
                 except Exception as exception:
                     if fail_times > max_retries or not isinstance(
@@ -195,7 +197,9 @@ class TaskDispatch[T, R, Y]:
                     delay_time = 0.0
                     if self._task_node.delay_func is not None:
                         delay_time = self._task_node.delay_func(fail_times)
-                    self._task_node.on_task_retry(task_envelope, exception, fail_times, delay_time)
+                    self._task_node.on_task_retry(
+                        task_envelope, exception, fail_times, delay_time
+                    )
                     if delay_time > 0:
                         await asyncio.sleep(delay_time)
 

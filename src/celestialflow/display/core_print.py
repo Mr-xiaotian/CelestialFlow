@@ -77,8 +77,7 @@ class PrintObserver(Observer):
                 with self._lock:
                     self.failed += 1
                     print(
-                        f"[{self._name}] failed={self.failed}(+1), "
-                        f"total={self.total}"
+                        f"[{self._name}] failed={self.failed}(+1), total={self.total}"
                     )
             case _:
                 pass
