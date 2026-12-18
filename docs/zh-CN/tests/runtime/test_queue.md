@@ -1,18 +1,18 @@
 # tests/runtime/test_queue.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 验证任务在不同节点间流转的队列管理逻辑，包括任务的入队出队、终止信号的合并与广播、以及队列的动态扩展。
 
 ## 核心测试对象
-- `TaskInQueue`: 包装 Python 标准 `queue.Queue`，负责多上游信号合并。
-- `TaskOutQueue`: 负责向多个下游节点广播或定向发送任务。
+- `TaskInQueue`: 包装 Python 标准 `queue.Queue`，负责多上游信号合并；构造仅接受可选 `maxsize`（默认 `0` 无限制），不再接收节点名。
+- `TaskOutQueue`: 负责向多个下游节点广播或定向发送任务；无参构造，不再接收当前节点名。
 
 ## 关键测试场景
 
 ### `TestTaskInQueue` — 输入队列
-`simple_queue` fixture 构造一个无上游来源的输入队列（仅 `out_name="test"`），供单源用例复用。
+`simple_queue` fixture 以无参方式构造一个无上游来源的输入队列（`TaskInQueue()`），供单源用例复用。
 
 | 用例 | 覆盖目标 |
 |------|----------|

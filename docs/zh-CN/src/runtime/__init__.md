@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/__init__.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 Runtime 模块提供了 CelestialFlow 任务运行时的核心基础设施，包括运行期配置（`ReportConfig`）、任务信封（Envelope）与队列（Queue）等组件。
 
@@ -54,7 +54,7 @@ from celestialflow.runtime import (
 
 5. **util_types.py**
    - **作用**: 运行时类型定义和数据结构
-   - **包含类型**: `TerminationSignal`、`TERMINATION_SIGNAL`、`TerminationIdPool`、`NoOpContext`、`ValueWrapper`、`NodeStatus`、`CTreeEvent`、`NodeMetrics`、`MetricsView`
+   - **包含类型**: `TerminationSignal`、`TERMINATION_SIGNAL`、`TerminationIdPool`、`NodeStatus`、`CTreeEvent`、`NodeMetrics`、`MetricsView`
 
 6. **util_event.py**
    - **作用**: 事件客户端抽象接口和本地实现
@@ -120,11 +120,11 @@ from queue import Queue as ThreadQueue
 from celestialflow.runtime import TaskEnvelope, TaskInQueue, TaskOutQueue
 
 # 创建输入队列
-in_queue = TaskInQueue(out_name="processor")
+in_queue = TaskInQueue()
 in_queue.add_source_name("producer")
 
 # 创建输出队列
-out_queue = TaskOutQueue(in_name="processor")
+out_queue = TaskOutQueue()
 consumer_queue = ThreadQueue()
 out_queue.add_queue("consumer", consumer_queue)
 

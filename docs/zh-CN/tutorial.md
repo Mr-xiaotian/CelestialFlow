@@ -1,6 +1,6 @@
 # 教程（Tutorial）：构建一个图片爬虫
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/12/18
 
 本教程将通过一个完整的实战项目——**百度图片爬虫**，带你从零开始学习 CelestialFlow 的使用。
 
@@ -304,7 +304,6 @@ from celestialflow import (
     TaskSplitter,
     TaskGraph,
 )
-from celestialflow.observer import MetricsObserver
 
 # ========== 处理函数 ==========
 
@@ -415,18 +414,16 @@ if __name__ == "__main__":
     # 构建图
     graph = build_crawler_graph(KEYWORDS[0])
 
-    # 注册指标观察者，运行结束后从这里读取统计
-    metrics = MetricsObserver()
-    graph.add_observer(metrics)
-
-    # 运行
+    # 运行（运行入口会自动注册指标观察者）
     # 需要上报时改为：
     # graph.run({"搜索页面": KEYWORDS}, report=ReportConfig("http://127.0.0.1:5005"))
     print("开始爬取图片...")
     graph.run({"搜索页面": KEYWORDS})
 
-    # 统计
+    # 统计：通过 get_metrics() 获取指标只读视图
     print(f"\n爬取完成!")
+    metrics = graph.get_metrics()
+    assert metrics is not None
     result = metrics.get_node_metrics("存储文件")
     assert result is not None
     print(f"成功: {result.succeeded}")
@@ -448,7 +445,7 @@ python crawler.py
 
 运行过程中，你可以通过日志、观察者或图查询接口查看：
 
-1. **节点处理进度**：运行前 `graph.add_observer(MetricsObserver())` 并保留实例，运行后调用 `get_node_metrics(节点名)` 或 `get_graph_metrics()` 读取成功、失败、跳过与待处理统计
+1. **节点处理进度**：框架在运行入口自动注册 `MetricsObserver`；运行期间或结束后通过 `graph.get_metrics()` / `node.get_metrics()` 获取只读指标视图（尚未开始运行时返回 `None`），再调用 `get_node_metrics(节点名)` 或 `get_graph_metrics()` 读取成功、失败、跳过、执行中（`running`）与待处理统计
 2. **图结构信息**：通过 `graph.get_nodes()`、`graph.get_edges()`、`graph.get_node_meta()`、`graph.get_layers()` 查看
 3. **错误信息**：下载失败的图片 URL 和异常日志
 4. **任务注入**：通过 `node.put_task()` 继续注入新的关键词，或 `node.put_signal()` 注入终止信号

@@ -1,6 +1,6 @@
 # tests/node/test_nodes.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -13,7 +13,7 @@
 | `TaskExecutor` | 被测类 | 通用执行器，验证 `serial` / `thread` / `async`、异常处理、retry、restore_db、结果持久化、扇出载荷语义 |
 | `TaskSplitter` | 被测类 | 1→N 拆分器，验证 `downstream_counts`、空可迭代、生成器、自定义拆分函数 |
 | `TaskRouter` | 被测类 | 路由器，`func` 返回 `dict[str, Y]` 映射；验证 `downstream_counts`、未知 target 失败提示、按目标分发、绑定跨模式稳定 |
-| `TaskSkip`（`skip_func` / `handle_task_skip`） | 被测行为 | 跳过判定不调用任务函数、只计 `skipped`、不消耗重试，并可被覆写；`task.skip` 事件与 `skipped` 生命周期记录的完整链路 |
+| `TaskSkip`（`skip_func` / `on_task_skip`） | 被测行为 | 跳过判定不调用任务函数、只计 `skipped`、不消耗重试，并可被覆写；`task.skip` 事件与 `skipped` 生命周期记录的完整链路 |
 | `_insert_records` / `connect_db` / `insert_record` | 工具 | 用 `connect_db` 建连后逐条 `insert_record` 写入失败 / pending 记录（重复 `input_event_id` 跳过），用于回放测试 |
 | `load_task_error_records` / `load_task_result_records` | 工具 | 读取 sqlite 中的 task-error / task-result 对，用于断言生命周期持久化结果 |
 | `lifecycle_db_of` | 工具（`conftest`） | 从节点或任务图的 hub 中查找 `LifecycleObserver` 并返回其 `db_path`，供直接查询 sqlite |
@@ -25,7 +25,7 @@
 
 ## 关键测试场景
 
-### `TestTaskExecutor` — 执行器（16 用例）
+### `TestTaskExecutor` — 执行器（17 用例）
 
 | 用例 | 覆盖目标 |
 |------|---------|
@@ -44,6 +44,7 @@
 | `test_rejects_zero_argument_func` | 0 参函数应抛 `ConfigurationError` |
 | `test_rejects_multi_argument_func` | 多参函数应抛 `ConfigurationError` |
 | `test_name_and_execution_mode` | `get_name()` 与 `execution_mode` 暴露正确 |
+| `test_get_metrics_returns_view_after_run` | 运行前 `get_metrics() is None`；运行后返回指标视图，可按节点名读取 `NodeMetrics`（`succeeded == 2`） |
 | `test_fanout_downstream_records_result_as_input` | 普通 executor 扇出时，下游记录的是上游的结果而非上游的输入 |
 
 ### `TestTaskSkip` — 跳过行为（9 用例）
@@ -57,7 +58,7 @@
 | `test_skip_does_not_consume_retries` | 被跳过的任务不调用 `func`（`call_count == 0`）、不触发重试与失败处理 |
 | `test_set_skip_func_none_disables_skip` | `set_skip_func(None)` 清除判定后任务恢复正常执行，`skipped == 0` |
 | `test_skip_func_signature_validation` | `skip_func` 参数个数不是 1（0 参 / 2 参）时，构造 `TaskExecutor` 抛 `ConfigurationError` |
-| `test_skip_overridden_handler_receives_envelope` | 覆写 `handle_task_skip` 可收到被跳过的 `TaskEnvelope`（`[-1, -2]`），`skipped == 2` |
+| `test_skip_overridden_handler_receives_envelope` | 覆写 `on_task_skip` 可收到被跳过的 `TaskEnvelope`（`[-1, -2]`），`skipped == 2` |
 | `test_skip_full_chain` | 跳过任务发布 `CTreeEvent.TASK_SKIP` 事件（2 次），并在 lifecycle 中留下 `["skipped", "success", "skipped"]` 状态序列 |
 
 ### `TestTaskSplitter` — 拆分器（5 用例）
@@ -106,14 +107,14 @@ flowchart LR
         PutTask[put_task] -->|envelope| Q[task_queue]
         Q --> D[Dispatch]
         D --> W[worker]
-        W -->|success| SP[process_task_success]
+        W -->|success| SP[on_task_success]
         SP --> Counter[(metrics 计数)]
         SP --> Downstream[(下游节点 yield_queue)]
     end
 
     subgraph "TaskSplitter"
         Q2[task_queue] --> DS[拆分函数]
-        DS --> PSR[process_task_success]
+        DS --> PSR[on_task_success]
         PSR -->|每个子任务| PSR_put[yield_queue.put_target]
         PSR_put --> SC[(downstream_counts)]
         PSR_put --> Down2[(下游节点 per item)]
@@ -121,14 +122,14 @@ flowchart LR
 
     subgraph "TaskRouter"
         Q3[task_queue] --> DR[路由函数]
-        DR -->|dict target:payload| PR[process_task_success]
+        DR -->|dict target:payload| PR[on_task_success]
         PR --> RC[(downstream_counts)]
         PR --> Down3[(指定下游节点)]
     end
 
     subgraph "TaskSkip"
         Q4[task_queue] --> Skip{skip_func 命中?}
-        Skip -- 是 --> HTS[handle_task_skip]
+        Skip -- 是 --> HTS[on_task_skip]
         HTS --> SK[(skipped 计数 + task.skip 事件)]
         HTS --> SkDB[(lifecycle: skipped)]
         Skip -- 否 --> Exec[正常执行]
@@ -141,12 +142,12 @@ flowchart LR
 
 | 测试类 | 用例数 | 覆盖目标 |
 |--------|--------|---------|
-| `TestTaskExecutor` | 16 | 三种执行模式、retry 命中/不命中、sqlite 回放（含按 error_type 过滤）、持久化、嵌套 hub 查找、回调签名校验、扇出载荷语义 |
-| `TestTaskSkip` | 9 | 默认不跳过、串行/线程/异步跳过、跳过不消耗重试、`set_skip_func(None)`、签名校验、覆写 handler、`task.skip` 事件与 lifecycle 记录 |
+| `TestTaskExecutor` | 17 | 三种执行模式、retry 命中/不命中、sqlite 回放（含按 error_type 过滤）、持久化、嵌套 hub 查找、`get_metrics()` 视图、回调签名校验、扇出载荷语义 |
+| `TestTaskSkip` | 9 | 默认不跳过、串行/线程/异步跳过、跳过不消耗重试、`set_skip_func(None)`、签名校验、覆写 `on_task_skip`、`task.skip` 事件与 lifecycle 记录 |
 | `TestTaskSplitter` | 5 | 默认参数、图集成、空可迭代、生成器、自定义拆分函数 |
 | `TestTaskRouter` | 6 | 默认参数、`func` 返回映射、图集成、未知 target 报错、按载荷分发、绑定跨模式稳定 |
 | `TestNodeTickers` | 1 | 节点独立运行时由本地时钟驱动自身 ticker hub |
-| **合计** | **37** | |
+| **合计** | **38** | |
 
 ## 运行方式
 
@@ -192,4 +193,6 @@ pytest tests/node/test_nodes.py -k "NodeTickers" -v
 - `test_router_binding_survives_mode_switch` 与 `test_connect_to_binding_survives_execution_mode_switch`（见 test_node.md）均为回归测试，覆盖绑定在多模式下保持稳定的语义。
 - `test_node_ticker_ticks_when_run_standalone` 在 `node.run(...)` 期间依赖 `run_local_resources` 创建并启动 `TickClock`，退出时按 `clock → tickers → observers` 的逆序回收；用例以 `time.sleep(0.1)` 的短任务制造足够运行窗口，并在运行结束后断言节点 `TickHub.find(...)` 仍能取回先前注册的 ticker。
 - 异步用例需 `pytest-asyncio` 插件（项目已配置 `pytest.mark.asyncio`）。
-- 相关实现位于 `src/celestialflow/node/core_nodes.py`（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）、`src/celestialflow/node/core_node.py`（`skip_func` 与 `handle_task_skip`）、`src/celestialflow/node/core_dispatch.py`（调度循环中的跳过判定）与 `src/celestialflow/persist/util_sqlite.py`（回放读取辅助函数）。
+- 相关实现位于 `src/celestialflow/node/core_nodes.py`（`TaskExecutor` / `TaskSplitter` / `TaskRouter`）、`src/celestialflow/node/core_node.py`（`skip_func` 与 `on_task_skip`）、`src/celestialflow/node/core_dispatch.py`（调度循环中的跳过判定）与 `src/celestialflow/persist/util_sqlite.py`（回放读取辅助函数）。
+- 节点任务处理钩子已统一命名为 `on_task_start` / `on_task_success` / `on_task_fail` / `on_task_skip` / `on_task_retry`；其中 `on_task_skip` 可由 `TaskExecutor` 子类覆写。
+- `test_get_metrics_returns_view_after_run` 验证 `get_metrics()` 在未运行时返回 `None`，运行后返回可查询 `NodeMetrics` 的只读指标视图。

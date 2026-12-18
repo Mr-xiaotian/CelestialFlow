@@ -1,6 +1,6 @@
 # src/celestialflow/node/core_node.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `core_node.py` 定义了 CelestialFlow 节点层的核心基类 `BaseTaskNode[T, R, Y]`。它把"队列通信 / 任务调度 / 事件追踪 / 观察者回调"等运行期关注点集中到一个对象中，并暴露 `run` / `start` 等入口方法给上层 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 复用。
 
@@ -14,7 +14,7 @@
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `dispatch` | `TaskDispatch[T, R, Y]` | 任务调度器（内部组件），由 `__init__` 创建 |
+| `_dispatch` | `TaskDispatch[T, R, Y]` | 任务调度器（内部组件），由 `__init__` 创建 |
 | `task_queue` | `TaskInQueue[T]` | 输入任务队列 |
 | `yield_queue` | `TaskOutQueue[Y]` | 输出结果队列（对下游节点） |
 | `ctree_client` | `EventClient` | 事件客户端（ctree），默认 `LocalEventClient()` |
@@ -28,6 +28,7 @@
 | `max_queue_size` | `int` | 输入队列容量上限（`0` 表示无界） |
 | `max_info` | `int` | 日志中每条任务字符串的最大长度（默认 `50`） |
 | `skip_func` | `Callable[[T], bool] | None` | 任务跳过判定函数，默认 `None` 表示不跳过 |
+| `delay_func` | `Callable[[int], float] | None` | 重试延迟函数，接收当前失败次数 `fail_times` 并返回等待秒数，默认 `None` 表示不等待 |
 | `_name` | `str` | 节点 / 管理器名称 |
 
 > 节点**不持有** lifecycle 数据库路径字段：需要读取持久化结果时，`_find_lifecycle_db_path()` 会通过 `self.observers.find(LifecycleObserver)` 递归查找 observer hub（可穿透嵌套的图级 hub）并取其 `db_path`。
@@ -35,7 +36,7 @@
 ```mermaid
 classDiagram
     class BaseTaskNode {
-        +TaskDispatch dispatch
+        +TaskDispatch _dispatch
         +TaskInQueue task_queue
         +TaskOutQueue yield_queue
         +EventClient ctree_client
@@ -47,14 +48,21 @@ classDiagram
         +int max_retries
         +int max_queue_size
         +int max_info
+        +Callable skip_func
+        +Callable delay_func
         +set_name(name)
         +set_execution_mode(mode)
         +set_retry_exceptions(*exceptions)
         +set_ctree(client)
         +set_skip_func(func)
+        +set_delay_func(func)
         +add_observer(observer)
         +add_ticker(ticker)
         +get_tickers()
+        +get_name()
+        +get_metrics()
+        +get_meta()
+        +get_repr(task)
         +connect_to(next_node)
         +put_task(task)
         +put_signal()
@@ -62,12 +70,17 @@ classDiagram
         +run(task_source, log_level, interval)
         +run_async(task_source, log_level, interval)
         +restore_db(db_path, log_level, interval)
+        +prepare_start()
+        +finish_start(start_perf)
         +start()
         +start_async()
-        +get_meta()
+        +on_task_start(envelope)
+        +on_task_fail(envelope, exception)
+        +on_task_skip(envelope)
+        +on_task_retry(envelope, exception, fail_times, delay_time)
+        +on_task_success(envelope, result, start_perf)*
         +get_success_pairs()
         +get_error_pairs()
-        +process_task_success(envelope, result, start_perf)*
     }
 ```
 
@@ -87,6 +100,7 @@ def __init__(
     max_queue_size: int = 0,
     max_info: int = 50,
     skip_func: Callable[[T], bool] | None = None,
+    delay_func: Callable[[int], float] | None = None,
 ): ...
 ```
 
@@ -94,11 +108,12 @@ def __init__(
 
 1. 通过 `set_name` 写入名称，通过 `_set_func` 校验回调签名（必须只接受 1 个位置参数），否则抛 `ConfigurationError`；
 2. `set_skip_func` 注册任务跳过判定函数（同样要求单位置参数），`None` 表示不跳过；
-3. `set_execution_mode` 校验模式合法性；若 `execution_mode == "async"` 但 `func` 不是 `iscoroutinefunction`，抛 `ConfigurationError`；
-4. 初始化 `max_workers / max_retries / max_queue_size / max_info`：`max_workers` 缺省时取 `min(32, (os.cpu_count() or 1) + 4)`；`max_retries` 通过 `max(max_retries, 0)` 夹取，负值按 `0` 处理；随后预置 `retry_exceptions` 为空元组；
-5. 默认安装 `LocalEventClient()`，可通过后续 `set_ctree(...)` 替换；
-6. 实例化 `TaskDispatch(cast(BaseTaskNode[T, R, Y], self), self.func, self.max_workers)`，并新建 `TaskInQueue`（`out_name` 为节点名） / `TaskOutQueue`（`in_name` 为节点名） / `ObserverHub` / `TickHub`；
-7. 不设置任何 lifecycle 路径字段：持久化观察者由 `run_local_resources`（独立运行）或图级观察者（图调度）注册到 `observers`，读取结果时再通过 `observers.find(...)` 定位。
+3. `set_delay_func` 注册重试延迟函数（同样要求单位置参数），`None` 表示不等待；
+4. `set_execution_mode` 校验模式合法性；若 `execution_mode == "async"` 但 `func` 不是 `iscoroutinefunction`，抛 `ConfigurationError`；
+5. 初始化 `max_workers / max_retries / max_queue_size / max_info`：`max_workers` 缺省时取 `min(32, (os.cpu_count() or 1) + 4)`；`max_retries` 通过 `max(max_retries, 0)` 夹取，负值按 `0` 处理；随后预置 `retry_exceptions` 为空元组；
+6. 默认安装 `LocalEventClient()`，可通过后续 `set_ctree(...)` 替换；
+7. 实例化 `TaskDispatch(cast(BaseTaskNode[T, R, Y], self), self.func, self.max_workers)` 为 `_dispatch`，并新建 `TaskInQueue(out_name 已移除，仅传 maxsize)` / `TaskOutQueue()` / `ObserverHub` / `TickHub`；
+8. 不设置任何 lifecycle 路径字段：持久化观察者由 `run_local_resources`（独立运行）或图级观察者（图调度）注册到 `observers`，读取结果时再通过 `observers.find(...)` 定位。
 
 ## 配置 setter 与注册方法
 
@@ -109,6 +124,7 @@ def __init__(
 | `set_ctree(ctree_client)` | 替换事件客户端 | — |
 | `set_retry_exceptions(*exceptions)` | 追加可重试的异常类型到 `retry_exceptions` | — |
 | `set_skip_func(skip_func)` | 设置任务跳过判定函数 | `ConfigurationError`（参数数量 ≠ 1）、`CallableParameterKindError`（含 VAR/KEYWORD 参数） |
+| `set_delay_func(delay_func)` | 设置重试延迟函数，接收入参 `fail_times` 并返回等待秒数 | `ConfigurationError`（参数数量 ≠ 1）、`CallableParameterKindError`（含 VAR/KEYWORD 参数） |
 | `add_observer(observer)` | 注册 `Observer` 到 `ObserverHub` | — |
 | `add_ticker(ticker)` | 注册节点级 `Ticker` 到 `TickHub` | — |
 | `_set_func(func)` | 写入并校验 `func` 签名 | `ConfigurationError`（参数数量 ≠ 1）、`CallableParameterKindError`（含 VAR/KEYWORD 参数） |
@@ -117,18 +133,22 @@ def __init__(
 
 ## 模板方法与查询
 
-`BaseTaskNode` 只暴露一个**抽象钩子**供 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 覆写：
+`BaseTaskNode` 暴露一个**抽象钩子**供 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 覆写：
 
 | 方法 | 作用 |
 |------|------|
-| `process_task_success(task_envelope, result, start_perf) -> None` | 当 worker 成功拿到结果时，节点需要做"事件广播 + 下游分发"等操作；新建的 `BaseTaskNode` 直接抛 `NotImplementedError` |
+| `on_task_success(task_envelope, result, start_perf) -> None` | 当 worker 成功拿到结果时，节点需要做"事件广播 + 下游分发"等操作；新建的 `BaseTaskNode` 直接抛 `NotImplementedError` |
+
+`TaskDispatch` 还会调用基类提供的任务生命周期方法（见后文「结果 / 事件 / 错误处理」）：
+`on_task_start(task_envelope)`、`on_task_fail(task_envelope, exception)`、`on_task_skip(task_envelope)`、`on_task_retry(task_envelope, exception, fail_times, delay_time)`。
 
 辅助查询方法：
 
 - `get_name() -> str`：返回节点名称。
 - `get_tickers() -> TickHub`：返回节点自身的节拍 hub，可用于外部注册 ticker 或查询。
-- `_get_class_name() -> str`：返回当前节点类名。
-- `get_meta() -> dict[str, Any]`：返回构建期元信息 `{"class_name", "execution_mode", "max_workers"}`，随图结构一次性上报。
+- `get_metrics() -> MetricsView | None`：通过 `observers.find(MetricsObserver)` 获取当前指标只读视图；独立运行时返回节点自身视图，图调度时返回图级视图；尚未开始运行前返回 `None`。
+- `get_meta() -> dict[str, Any]`：返回构建期元信息 `{"class_name", "execution_mode", "max_workers"}`（类名直接取 `self.__class__.__name__`），随图结构一次性上报。
+- `get_repr(task) -> str`：用 `format_repr(task, self.max_info)` 包裹为 `"(...)"` 可读字符串。
 - `get_retry_error_type_names() -> set[str]`：返回 `retry_exceptions` 中各类的 `__name__` 集合，用于 `restore_db` 按错误类型过滤。
 - `get_success_pairs() -> list[tuple[T, R]]`：通过 `_find_lifecycle_db_path()` 定位 lifecycle 库，读取成功 `(task, result)` 记录。**独立运行与图级调度下均可用**；仅当找不到 `LifecycleObserver`（或其 `db_path` 尚未就绪）时返回空列表。
 - `get_error_pairs() -> list[tuple[T, PersistedError]]`：同样从 lifecycle 库读取失败记录并包装为 `PersistedError`；可用条件与 `get_success_pairs()` 相同。
@@ -151,9 +171,9 @@ def connect_to(self, next_node: BaseTaskNode[Any, Any, Any]) -> None:
 
 | 方法 | 行为 |
 |------|------|
-| `put_task(task)` | 把单个任务封装成 `TaskEnvelope(task, input_id)`，其中 `input_id` 由 `ctree_client.emit(CTreeEvent.TASK_INPUT)` 生成；随后入队并广播 `TaskInputEvent`（`parent_ids=()`、`from_node=None`，表示外部直接注入） |
-| `put_signal()` | 用 `ctree_client.emit(CTreeEvent.TERMINATION_INPUT)` 生成 `termination_id`，构造 `TerminationSignal(termination_id, source="input")` 放入队列，并广播 `TerminationInputEvent` |
-| `drain_task_queue()` | 清空任务队列，将每条遗留任务按 `UnconsumedError()` 走 `handle_task_fail` |
+| `put_task(task)` | 把单个任务封装成 `TaskEnvelope(task, input_id)`，其中 `input_id` 由 `ctree_client.emit(CTreeEvent.TASK_INPUT)` 生成；随后入队并广播 `TaskInputEvent`（`parent_ids=()`、`from_node=""`、`timestamp=time.time()`，空字符串表示外部直接注入） |
+| `put_signal()` | 用 `ctree_client.emit(CTreeEvent.TERMINATION_INPUT)` 生成 `termination_id`，构造 `TerminationSignal(termination_id, source="input")` 放入队列，并广播 `TerminationInputEvent`（携带 `timestamp=time.time()`） |
+| `drain_task_queue()` | 清空任务队列，将每条遗留任务按 `UnconsumedError()` 走 `on_task_fail` |
 
 ## 入口方法
 
@@ -213,25 +233,26 @@ def run(
 
 ### `start()`
 
-- 准备阶段 `_prepare_start` 通过 `observers.on_event(NodeStartEvent(...))` 广播启动事件（含 `execution_mode` / `max_workers` / `start_time=time.time()`）；
-- 根据 `execution_mode` 选择 `dispatch.dispatch_serial()` / `dispatch.dispatch_thread()`；`async` 走 `start_async`，否则抛 `InvalidOptionError`；
-- 收尾阶段 `_finish_start` 通过 `observers.on_event(NodeEndEvent(...))` 广播结束事件（含 `elapsed` 与 `end_time=time.time()`）；
+- 准备阶段 `prepare_start()` 通过 `observers.on_event(NodeStartEvent(...))` 广播启动事件（含 `execution_mode` / `max_workers` / `timestamp=time.time()`）；
+- 根据 `execution_mode` 选择 `_dispatch.dispatch_serial()` / `_dispatch.dispatch_thread()`；`async` 走 `start_async`，否则抛 `InvalidOptionError`；
+- 收尾阶段 `finish_start(start_perf)` 通过 `observers.on_event(NodeEndEvent(...))` 广播结束事件（含 `elapsed` 与 `timestamp=time.time()`）；
 - 任何阶段异常最终会被聚合成 `ExceptionGroup("Errors occurred during execution", ...)` 抛出。
 
 ### `async start_async()`
 
 - 仅当 `execution_mode == "async"` 合法，否则抛 `InvalidOptionError`；
-- 内部 `await self.dispatch.dispatch_async()`，收尾同样通过 `observers.on_event(NodeEndEvent(...))` 广播（携带 `end_time`）。
+- 内部 `await self._dispatch.dispatch_async()`，收尾同样通过 `observers.on_event(NodeEndEvent(...))` 广播（携带 `elapsed` 与 `timestamp`）。
 
 ## 结果 / 事件 / 错误处理
 
 | 方法 | 作用 |
 |------|------|
-| `process_task_success(envelope, result, start_perf)` | 抽象钩子，由子类实现成功处理 |
-| `handle_task_fail(envelope, exception)` | 用 `ctree_client.emit(CTreeEvent.TASK_ERROR, parents=[task_id])` 生成 `error_id`，再 `observers.on_event(TaskFailEvent(...))` |
-| `handle_task_skip(envelope)` | 用 `ctree_client.emit(CTreeEvent.TASK_SKIP, parents=[task_id])` 生成 `skip_id`，再 `observers.on_event(TaskSkipEvent(...))` |
-| `log_task_retry(envelope, exception, fail_times)` | 用 `ctree_client.emit(CTreeEvent.TASK_RETRY, parents=[task_id])` 生成 `retry_id`，再 `observers.on_event(TaskRetryEvent(...))`（含 `retry_times` 与 `retry_id`）；lifecycle 状态更新由 `LifecycleObserver` 响应事件完成 |
-| `_get_repr(task) -> str` | 用 `format_repr(task, self.max_info)` 生成可读字符串 |
+| `on_task_success(envelope, result, start_perf)` | 抽象钩子，由子类实现成功处理 |
+| `on_task_start(envelope)` | 广播 `TaskStartEvent`（含 `task` / `task_repr` / `task_id` / `timestamp`）；每个任务真正开始执行时只广播一次，被跳过的任务不广播，重试也不会重复广播 |
+| `on_task_fail(envelope, exception)` | 用 `ctree_client.emit(CTreeEvent.TASK_ERROR, parents=[task_id])` 生成 `error_id`，再 `observers.on_event(TaskFailEvent(...))`（携带 `timestamp`） |
+| `on_task_skip(envelope)` | 用 `ctree_client.emit(CTreeEvent.TASK_SKIP, parents=[task_id])` 生成 `skip_id`，再 `observers.on_event(TaskSkipEvent(...))`（携带 `timestamp`） |
+| `on_task_retry(envelope, exception, fail_times, delay_time)` | 用 `ctree_client.emit(CTreeEvent.TASK_RETRY, parents=[task_id])` 生成 `retry_id`，再 `observers.on_event(TaskRetryEvent(...))`（含 `fail_times`、`delay_time`、`retry_id` 与 `timestamp`）；lifecycle 状态更新由 `LifecycleObserver` 响应事件完成 |
+| `get_repr(task) -> str` | 用 `format_repr(task, self.max_info)` 生成可读字符串 |
 | `_find_lifecycle_db_path() -> Path | None` | 通过 `observers.find(LifecycleObserver)` 递归查找并返回其 `db_path`；未找到时为 `None` |
 
 ## 关键数据流
@@ -243,13 +264,17 @@ flowchart LR
         PutSignal[put_signal] -->|signal| TaskQueue
         TaskQueue --> Dispatch[TaskDispatch]
         Dispatch -->|serial / thread / async| Worker[worker / async_worker]
-        Worker -->|on success| PTS[process_task_success]
-        Worker -->|on fail| HTF[handle_task_fail]
-        Worker -->|on retry| LTR[log_task_retry]
+        Worker -->|on start| OTS[on_task_start]
+        Worker -->|on success| PTS[on_task_success]
+        Worker -->|on fail| HTF[on_task_fail]
+        Worker -->|on skip| HTS[on_task_skip]
+        Worker -->|on retry| LTR[on_task_retry]
         PTS --> YieldQueue[TaskOutQueue]
         YieldQueue --> Downstream[(下游节点)]
         PTS -->|TaskSuccessEvent| Hub[ObserverHub]
+        OTS -->|TaskStartEvent| Hub
         HTF -->|TaskFailEvent| Hub
+        HTS -->|TaskSkipEvent| Hub
         LTR -->|TaskRetryEvent| Hub
     end
 
@@ -271,6 +296,8 @@ flowchart LR
 > `BaseTaskNode` 不直接对外使用，下面的示例展示如何继承它编写自定义节点；实际生产中更推荐继承 `TaskExecutor`。
 
 ```python
+import time
+
 from celestialflow.node.core_node import BaseTaskNode
 from celestialflow.runtime import TaskEnvelope
 from celestialflow.runtime.util_types import CTreeEvent
@@ -280,7 +307,7 @@ from celestialflow.observer import TaskSuccessEvent, TaskInputEvent
 class SquareNode(BaseTaskNode[int, int, int]):
     """把整数平方的最小节点示例。"""
 
-    def process_task_success(self, task_envelope, result, start_perf):
+    def on_task_success(self, task_envelope, result, start_perf):
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
 
@@ -289,12 +316,13 @@ class SquareNode(BaseTaskNode[int, int, int]):
             TaskSuccessEvent(
                 node=self.get_name(),
                 task=task,
-                task_repr=str(task),
+                task_repr=self.get_repr(task),
                 result=result,
-                result_repr=str(result),
-                elapsed=0.0,
+                result_repr=self.get_repr(result),
+                elapsed=time.perf_counter() - start_perf,
                 task_id=task_id,
                 success_id=result_id,
+                timestamp=time.time(),
             )
         )
 
@@ -306,10 +334,11 @@ class SquareNode(BaseTaskNode[int, int, int]):
                 TaskInputEvent(
                     node=target,
                     task=result,
-                    task_repr=str(result),
+                    task_repr=self.get_repr(result),
                     input_id=downstream_id,
                     parent_ids=(result_id,),
                     from_node=self.get_name(),
+                    timestamp=time.time(),
                 )
             )
             self.yield_queue.put_target(
@@ -325,10 +354,10 @@ node.run([1, 2, 3, 4])
 
 | 异常 | 触发场景 |
 |------|---------|
-| `ConfigurationError` | `_set_func` / `set_skip_func` 中参数数量 ≠ 1；`set_execution_mode("async")` 但 `func` 非协程；`log_level` 不是字符串；`interval` 非正数（由 `TickClock` 校验） |
+| `ConfigurationError` | `_set_func` / `set_skip_func` / `set_delay_func` 中参数数量 ≠ 1；`set_execution_mode("async")` 但 `func` 非协程；`log_level` 不是字符串；`interval` 非正数（由 `TickClock` 校验） |
 | `InvalidOptionError` | `execution_mode` 不在 `("serial", "thread", "async")`；`start()` 时模式既非 serial 也非 thread；`run` / `run_async` / `restore_db` 的 `log_level` 不在允许的级别集合中 |
 | `CallableParameterKindError` | 回调存在非 `POSITIONAL_ONLY` / `POSITIONAL_OR_KEYWORD` 参数 |
-| `NotImplementedError` | 子类未覆写 `process_task_success` |
+| `NotImplementedError` | 子类未覆写 `on_task_success` |
 | `ExceptionGroup` | `run` / `run_async` / `start` / `start_async` 过程中任何异常最终聚合抛出 |
 
 ## 注意事项
@@ -338,4 +367,4 @@ node.run([1, 2, 3, 4])
 3. **运行期资源由装配入口托管**：`MetricsObserver` / `LifecycleObserver` / `LogObserver` 由 `run_local_resources`（独立运行）或图级客户端装配，`BaseTaskNode` 自身不直接持有 spout / inlet；`get_success_pairs()` / `get_error_pairs()` 在图级调度下同样可用。
 4. **ctree 客户端**：默认 `LocalEventClient()` 在内部自增事件 ID，可随时通过 `set_ctree(...)` 替换为接入 `celestialtree` 的客户端。
 5. **节拍资源**：节点持有独立的 `tickers` hub；`run` / `run_async` 会用 `interval` 驱动它，参与图调度时图级装配会把该 hub 收纳进图级 hub，由图级时钟统一驱动。
-6. **指标与状态查询**：节点层不携带 `TaskMetrics`，计数统计统一由 `MetricsObserver` 依据事件维护，运行期状态通过 `MetricsView.get_node_metrics()` 读取。
+6. **指标与状态查询**：节点层不携带 `TaskMetrics`，计数统计统一由 `MetricsObserver` 依据事件维护；可通过 `get_metrics()` 或运行期状态 `MetricsView.get_node_metrics()` 读取。

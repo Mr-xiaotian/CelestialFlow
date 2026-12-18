@@ -1,6 +1,6 @@
 # tests/assembly/test_run.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -32,7 +32,7 @@
 | 名称 | 类型 | 用途 |
 |------|------|------|
 | `tmp_path` + `monkeypatch.chdir(tmp_path)` | pytest 内建 | 把工作目录切到临时目录，使 lifecycle sqlite 文件落在临时路径 |
-| `ObserverHub._snapshot()` | 被测库内部接口 | 读取当前已注册观察者元组，用于断言数量、类型与注册内容 |
+| `ObserverHub.snapshot()` | 被测库公开接口 | 读取当前已注册观察者元组，用于断言数量、类型与注册内容 |
 | `_InjectionTarget` | 测试内替身 | 满足 `InjectionTarget` 协议的最小实现，`inject_tasks` / `inject_terminations` 均为空操作 |
 | `_LoggingTicker` | 测试内 `Ticker` 子类 | 在 `start()` / `stop()` 中向共享列表写入 `<name>-start` / `<name>-stop` |
 | `_RecordingLifecycleObserver` / `_RecordingLogObserver` | 测试内子类 | 覆写 `stop()`，在调用 `super().stop()` 后向 `stopped` 追加 `'lifecycle'` / `'log'` |

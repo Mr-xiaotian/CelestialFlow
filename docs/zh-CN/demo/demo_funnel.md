@@ -1,6 +1,6 @@
 # demo/demo_funnel.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -23,7 +23,7 @@ flowchart LR
 - `JsonlSpout`
   - 继承 `BaseSpout`
   - 在 `_before_start()` 中创建目录、以行缓冲（`buffering=1`）打开输出文件，并把 `handled_count` 归零
-  - 在 `_handle_record()` 中把记录写成 JSONL，并累加 `handled_count`
+  - 在 `handle_record()` 中把记录写成 JSONL，并累加 `handled_count`
   - 在 `_after_stop()` 中关闭文件
 - `EventInlet`
   - 继承 `BaseInlet`
@@ -38,7 +38,7 @@ flowchart LR
 ## 为什么这个 demo 有价值
 
 - 它说明 `funnel` 不只是 `persist` 的底层实现，也可以直接拿来搭建独立的生产者-消费者通道。
-- 它覆盖了 `BaseSpout` 的完整生命周期：`start()`、`_before_start()`、`_handle_record()`、`stop()`、`_after_stop()`。
+- 它覆盖了 `BaseSpout` 的完整生命周期：`start()`、`_before_start()`、`handle_record()`、`stop()`、`_after_stop()`。
 - 它也展示了 `BaseInlet` 的典型用法：业务侧不直接操作队列，而是通过自定义方法把记录送进 `send()`。
 
 ## 关键实现

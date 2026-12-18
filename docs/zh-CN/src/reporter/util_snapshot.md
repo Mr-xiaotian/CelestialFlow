@@ -1,6 +1,6 @@
 # src/celestialflow/reporter/util_snapshot.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `util_snapshot.py` 提供**指标投影**工具：把 `MetricsView.get_graph_metrics()` 返回的 `NodeMetrics` 映射转换为推送通道使用的状态字典。它被 `SnapshotTicker`（周期快照）与 `PushObserver`（图结束终态快照）共同复用，因此单独抽出，避免两处逻辑漂移。
 
@@ -33,10 +33,11 @@ def to_status_snapshot(
 | `skipped` | `tasks_skipped` | 跳过任务数 |
 | `processed` | `tasks_processed` | 已处理任务数（成功 + 失败 + 跳过） |
 | `pending` | `tasks_pending` | 待处理任务数 |
+| `running` | —（未投影） | 正在执行的任务数，当前不进入快照载荷 |
 | `upstream_counts` | `upstream_counts` | 各上游节点提供任务数 |
 | `downstream_counts` | `downstream_counts` | 发往各下游节点任务数 |
 
-> `node`、`external_input` 与 `upstream_input` 不单独进入快照：节点名已是外层映射的键，外部/上游输入的信息已汇总在 `tasks_input` 中。
+> `node`、`external_input`、`upstream_input` 与 `running` 不进入快照：节点名已是外层映射的键，外部/上游输入的信息已汇总在 `tasks_input` 中；`running` 指标目前未上报，若需要请同步扩展 `to_status_snapshot()` 与远程上报协议。
 
 ## 数据流
 
@@ -71,6 +72,7 @@ metrics = {
         skipped=0,
         processed=2,
         pending=0,
+        running=0,
         upstream_counts={},
         downstream_counts={},
     )

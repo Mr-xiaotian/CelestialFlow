@@ -1,6 +1,6 @@
 # src/celestialflow/reporter/__init__.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `reporter` 是 CelestialFlow 的**远程上报与任务注入模块**。它把框架内部的观测事件、指标快照与失败信息推送到远程服务，并按节拍从远程服务拉取待注入的任务与终止符。
 
@@ -101,8 +101,8 @@ flowchart LR
 
 | 方法 | 端点 | 触发来源 | 主要载荷 |
 |------|------|---------|---------|
-| `POST` | `/api/push_graph_meta` | `GraphStartEvent` → `PushObserver` | 会话 ID、图名、图模式、启动时间、是否 DAG、节点、边、源节点、节点元信息 |
-| `POST` | `/api/push_error` | `TaskFailEvent` → `PushObserver` | 会话 ID、`event_id`、节点、任务载荷、异常类型、异常消息、时间戳 |
+| `POST` | `/api/push_graph_meta` | `GraphStartEvent` → `PushObserver` | 会话 ID、图名、图模式、启动时间（`GraphStartEvent.timestamp`）、是否 DAG、节点、边、源节点、节点元信息 |
+| `POST` | `/api/push_error` | `TaskFailEvent` → `PushObserver` | 会话 ID、`event_id`、节点、任务载荷、异常类型、异常消息、事件时间戳（`TaskFailEvent.timestamp`） |
 | `POST` | `/api/push_snapshot` | `SnapshotTicker` 周期调用或 `GraphEndEvent` 终态补推 | 会话 ID、节点状态快照、发送时刻 |
 | `POST` | `/api/shutdown_session` | `GraphEndEvent` → `PushObserver` | 仅会话 ID；服务端据此把会话标记为已结束 |
 | `GET` | `/api/pull_injection` | `InjectionTicker.on_tick()` | 查询参数 `session_id`；响应含 `tasks` 与 `terminations` |
@@ -123,7 +123,7 @@ from celestialflow.reporter import (
 
 
 class PrintSpout(NullPushSpout):
-    def _handle_record(self, record) -> None:
+    def handle_record(self, record) -> None:
         print(type(record).__name__)
 
 

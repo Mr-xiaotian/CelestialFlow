@@ -1,8 +1,8 @@
 # src/celestialflow/benchmark/util_clone.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
-`benchmark/util_clone.py` 提供**节点与任务图克隆**工具，用于基准测试和配置复用。它只支持框架内置的任务节点 `TaskExecutor` / `TaskSplitter` / `TaskRouter`，并在克隆时保留节点子类类型。
+`benchmark/util_clone.py` 提供**节点与任务图克隆**工具，用于基准测试和配置复用。它只支持框架内置的任务节点 `TaskExecutor` / `TaskSplitter` / `TaskRouter`，并在克隆时保留内置节点的具体类型（不会全部退化为 `TaskExecutor`）。
 
 > ⚠️ 本文件属于 benchmark 内部工具，**不是公共 API**；`clone_node` / `clone_graph` 不会从 `celestialflow` 顶层包入口导出。需要时直接从 `celestialflow.benchmark.util_clone` 导入。
 
@@ -50,13 +50,14 @@ def clone_node(node: CloneableTaskNode) -> CloneableTaskNode: ...
 | `max_queue_size` | 队列容量上限 |
 | `max_info` | 日志信息最大长度 |
 | `skip_func` | 任务跳过判定函数（复制引用） |
+| `delay_func` | 重试延迟函数（复制引用） |
 | `retry_exceptions` | 可重试异常类型（构造后通过 `set_retry_exceptions()` 复制） |
 
 **不复制的内容**：
 
 - 已注册的观察者（`add_observer()` / `observers`）；
-- 事件客户端（由 `TaskGraph.set_nodes()` / `set_ctree()` 重新注入）；
-- 运行期队列、计数器与统计结果。
+- 原节点的事件客户端（新节点初始化自身的 `LocalEventClient`；加入克隆图时由 `TaskGraph.set_nodes()` / `set_ctree()` 注入克隆图共享的客户端）；
+- 运行期队列、ticker、计数器与统计结果。
 
 > 类型签名只接受三类内置节点；运行时按 `isinstance` 分支构造，没有额外的显式类型校验。不要传入自定义节点子类。
 
@@ -159,9 +160,9 @@ print(cloned.get_edges())  # {'A': ['B'], 'B': [], 'C': []}
 ## 注意事项
 
 1. **节点类型限制**：只支持 `TaskExecutor` / `TaskSplitter` / `TaskRouter`；`clone_graph` 遇到其他节点类型会抛 `ConfigurationError`，且不会生成部分克隆结果。
-2. **保留子类类型**：`TaskSplitter` / `TaskRouter` 克隆后仍是各自类型，不会退化为 `TaskExecutor`。
+2. **保留内置节点类型**：`TaskSplitter` / `TaskRouter` 克隆后仍是各自类型，不会退化为 `TaskExecutor`；自定义节点子类不在支持范围内，克隆结果为对应的内置基类实例。
 3. **覆盖全部节点**：克隆基于 `graph.get_nodes()`，非连通分量与无源环图也能完整复制。
 4. **状态独立**：克隆体是全新实例；修改克隆节点的配置不会影响原节点。
-5. **配置损失面很小**：`clone_node` 会复制 `max_queue_size` 与 `skip_func`；不复制观察者、运行期队列与运行统计。`clone_graph` 也不会携带原图的图级观察者与已注册 ticker，需要时在克隆后重新注册。
+5. **配置损失面很小**：`clone_node` 会复制 `max_queue_size`、`skip_func` 与 `delay_func`；不复制观察者、运行期队列与运行统计。`clone_graph` 也不会携带原图的图级观察者与已注册 ticker，需要时在克隆后重新注册。
 6. **函数引用**：只复制函数 / 可调用对象引用，不深拷贝。
 7. **内部工具**：签名与语义可能随 benchmark 内部实现调整，不建议在业务代码中依赖。

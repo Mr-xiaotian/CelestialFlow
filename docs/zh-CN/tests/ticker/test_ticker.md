@@ -1,6 +1,6 @@
 # tests/ticker/test_ticker.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -10,7 +10,7 @@
 
 | 对象 | 来源 | 说明 |
 |------|------|------|
-| `Ticker` | `celestialflow.ticker` | 定时器基类，声明 `tick_period: int = 1` 与默认空实现的 `on_tick` / `start` / `stop` / `handle_exception` |
+| `Ticker` | `celestialflow.ticker` | 定时器基类，声明 `tick_period: int = 1`；提供默认空实现的 `on_tick` / `start` / `stop`，以及默认将异常回溯打印到标准错误的 `handle_exception` |
 | `Ticker.should_tick(event)` | 同上 | 命中条件为 `(event.seq - 1) % tick_period == 0` |
 | `Ticker.set_tick_period(period)` | 同上 | 运行期修改周期，非法值抛 `ConfigurationError`，失败时不改变原值 |
 | `TickEvent` | `celestialflow.ticker` | `seq` 参与过滤；测试其余时间字段填 `float(seq)` |

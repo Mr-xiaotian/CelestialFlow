@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/util_types.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `util_types.py` 定义了框架中使用的基础数据类型、枚举和辅助类。
 
@@ -28,43 +28,6 @@ class TerminationIdPool:
     def __init__(self, ids: list[int]):
         self.ids = ids  # 终止信号 ID 列表
 ```
-
-## NoOpContext
-
-空上下文管理器，用于禁用 `with` 逻辑。
-
-```python
-class NoOpContext:
-    def __enter__(self) -> NoOpContext: ...
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None: ...
-```
-
-`__exit__` 忽略所有异常信息，本身不吞掉异常（返回 `None`）。
-
-## ValueWrapper
-
-线程内/单进程的计数器包装，**默认自建一把线程锁**，也可显式关闭加锁。
-
-```python
-class ValueWrapper:
-    def __init__(self, value: int, lock: Lock | NoOpContext | None = None):
-        """
-        :param value: 初始值
-        :param lock: 可选的线程锁。默认 None 表示自建一把锁；
-            传入已存在的 Lock 可让多个计数器共用同一把锁；
-            显式传入 NoOpContext 则关闭加锁（仅适用于单线程访问）
-        """
-        self.value = value
-        self._lock = lock if lock is not None else Lock()
-```
-
-| 方法 | 说明 |
-|------|------|
-| `get_lock()` | 获取锁对象；关闭加锁时返回 `NoOpContext` |
-| `add(value)` | 在持锁状态下增加 `value` |
-| `get()` | 在持锁状态下读取当前值 |
-
-> 因为 `lock=None` 时会自建一把真实 `Lock`，`ValueWrapper` 默认就是线程安全的；只有在明确单线程访问时才应显式传入 `NoOpContext` 关闭加锁。
 
 ## NodeStatus
 
@@ -108,7 +71,8 @@ CelestialTree 事件名称常量，用于任务追踪和可视化。
 | `failed` | `int` | 失败任务数 |
 | `skipped` | `int` | 跳过任务数 |
 | `processed` | `int` | 已处理任务数（成功 + 失败 + 跳过） |
-| `pending` | `int` | 待处理任务数 |
+| `pending` | `int` | 待处理任务数（输入任务总数 - 已处理任务数） |
+| `running` | `int` | 正在执行的任务数（已开始且尚未成功或失败，包含重试等待） |
 | `upstream_counts` | `dict[str, int]` | 各上游节点提供的任务数量映射 |
 | `downstream_counts` | `dict[str, int]` | 发往各下游节点的任务数量映射 |
 
@@ -187,6 +151,7 @@ snapshot = NodeMetrics(
     skipped=1,
     processed=5,
     pending=0,
+    running=0,
     upstream_counts={"producer": 2},
     downstream_counts={"store": 5},
 )
@@ -207,45 +172,11 @@ finished = NodeMetrics(
     skipped=0,
     processed=5,
     pending=0,
+    running=0,
     upstream_counts={"producer": 2},
     downstream_counts={"store": 5},
 )
 print(f"运行时长: {finished.end_time - finished.start_time:.1f}s")  # 5.5s
-```
-
-### ValueWrapper
-
-```python
-from celestialflow.runtime.util_types import ValueWrapper
-
-# 默认带真实线程锁
-counter = ValueWrapper(value=10)
-print(f"初始值: {counter.value}")  # 10
-
-counter.add(5)
-print(f"递增后: {counter.get()}")  # 15
-
-# 与其它计数器共用同一把锁
-from threading import Lock
-
-shared = Lock()
-a = ValueWrapper(value=0, lock=shared)
-b = ValueWrapper(value=0, lock=shared)
-print(f"共用锁: {a.get_lock() is b.get_lock()}")  # True
-```
-
-### NoOpContext
-
-```python
-from celestialflow.runtime.util_types import NoOpContext, ValueWrapper
-
-# 空上下文管理器，用于禁用 with 逻辑
-ctx = NoOpContext()
-with ctx:
-    print("这是一个无操作上下文")
-
-# 单线程场景下显式关闭加锁
-single_thread_counter = ValueWrapper(value=0, lock=NoOpContext())
 ```
 
 ### CTreeEvent 常量
@@ -265,6 +196,5 @@ print(f"终止合并事件: {CTreeEvent.TERMINATION_MERGE}")  # "termination.mer
 
 ## 注意事项
 
-- `ValueWrapper` 默认使用真实 `Lock`，因此默认线程安全；`NoOpContext` 用于单线程模式下显式关闭锁开销。
 - `TERMINATION_SIGNAL` 是模块级单例，默认 `id=-1`、`source="input"`。
 - `NodeStatus` 为 `IntEnum`，可直接与整数比较。

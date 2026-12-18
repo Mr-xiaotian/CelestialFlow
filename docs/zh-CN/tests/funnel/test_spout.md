@@ -1,10 +1,10 @@
 # tests/funnel/test_spout.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
-验证 `celestialflow.funnel.core_spout.BaseSpout` 的生命周期钩子、启动幂等、终止信号处理与抽象方法约束，确保后台监听线程能够按预期启动、停止、重启并消费停止前的记录。
+验证 `celestialflow.funnel.core_spout.BaseSpout` 的生命周期钩子、启动幂等、终止信号处理与未覆写 `handle_record()` 时的异常约束，确保后台监听线程能够按预期启动、停止、重启并消费停止前的记录。
 
 ## 覆盖点
 
@@ -12,7 +12,7 @@
 - `stop()` 会发送终止信号、等待线程结束并触发 `_after_stop()`，停止后不再消费新记录。
 - `stop()` 支持重复调用，重复调用不会引发异常。
 - `stop()` 之后可再次 `start()`，重启后的 spout 仍能继续消费新记录。
-- 基类未实现 `_handle_record()` 时应抛出 `CelestialFlowError`。
+- 基类未实现 `handle_record()` 时应抛出 `CelestialFlowError`。
 
 ## 测试覆盖矩阵
 
@@ -22,7 +22,7 @@
 | `TestBaseSpout` | `test_base_spout_lifecycle` | `start()` 触发 `_before_start()`，停止前的数据被消费；`stop()` 触发 `_after_stop()`，之后入队的数据不再被消费 |
 | `TestBaseSpout` | `test_spout_termination_signal` | 终止信号前的两条记录全部处理，`stop()` 后待处理计数归零、重复 `stop()` 安全 |
 | `TestBaseSpout` | `test_spout_can_restart_after_stop` | `stop()` 后再次 `start()` 重新创建后台线程，并能继续消费 `"second"` |
-| `TestBaseSpout` | `test_spout_not_implemented_error` | 未覆写 `_handle_record()` 时抛 `CelestialFlowError`，消息含 `_handle_record must be implemented` |
+| `TestBaseSpout` | `test_spout_not_implemented_error` | 未覆写 `handle_record()` 时抛 `CelestialFlowError`，消息含 `handle_record must be implemented` |
 
 ## 关键流程
 

@@ -1,6 +1,6 @@
 # demo/demo_skip_dedup.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -42,7 +42,7 @@ flowchart LR
 
 - 被跳过的任务既不执行 `no_op`，也不消耗重试次数。
 - 因此 `succeeded` 等于去重后的数量，`skipped` 等于重复任务数。
-- 运行后通过 `PrintObserver` 输出节点日志，并从 `MetricsObserver` 读取 `input_total` / `succeeded` / `skipped` 打印汇总：
+- 运行后通过 `PrintObserver` 输出节点日志，并通过 `executor.get_metrics()` 取得 `MetricsView`，再调用 `metrics_view.get_node_metrics(executor.get_name())` 读取 `input_total` / `succeeded` / `skipped` 打印汇总（`MetricsView` 为 `None` 时由 `assert` 拦截）：
 
 ```text
 [executor] input=6, succeeded=3, skipped=3
@@ -75,7 +75,7 @@ flowchart LR
 
 ## 关键实现
 
-- **`_metrics_of(target)`**：调用 `target.observers.find(MetricsObserver)`，从观察者 hub 中查找 `MetricsObserver` 并返回；图 / 节点自身不持有 `metrics` 字段。若未找到则抛出 `RuntimeError`。
+- **`get_metrics()` / `MetricsView`**：`executor.get_metrics()` 与 `graph.get_metrics()` 均返回 `MetricsView | None`（内部为 `self.observers.find(MetricsObserver)`），运行开始后可用、尚未开始运行时为 `None`；再通过 `metrics_view.get_node_metrics(name)` 按节点名取 `NodeMetrics`（含 `input_total` / `succeeded` / `failed` / `skipped` / `pending`）。图 / 节点自身不持有 `metrics` 字段。
 - **`split_with_duplicates(n)`**：把一个任务拆成 `[{"id": n, "part": "x"}, {"id": n, "part": "y"}, {"id": n + 1, "part": "x"}]`，故意制造重复 `id`。
 - **`record_part(task)`**：把子任务格式化为 `f"#{task['id']}:{task['part']}"`。
 
@@ -83,7 +83,7 @@ flowchart LR
 
 1. **线程安全由使用方负责**：`skip_func` 是框架回调，若自定义判定器内有共享可变状态（如集合、计数器），需自行加锁，否则 thread / async 模式下可能出错；本 demo 用 `Lock` 演示了标准做法。
 2. **key 必须可哈希**：默认以任务本身为键，故任务或其派生 key 需可哈希，否则 `set` 查重会抛类型错误。
-3. **输出为本地统计**：两个场景都通过 `_metrics_of` 读取 `MetricsObserver` 打印计数，不依赖任何外部服务。
+3. **输出为本地统计**：两个场景都在运行后调用 `get_metrics()` 读取 `MetricsView` 打印计数，不依赖任何外部服务。
 
 ## 运行方式
 
@@ -96,5 +96,5 @@ python demo/demo_skip_dedup.py
 ## 依赖
 
 - `celestialflow`（`PrintObserver`、`TaskExecutor`、`TaskGraph`、`TaskSplitter`）
-- `celestialflow.observer`（`MetricsObserver`）
 - `demo_utils`（`no_op`）
+- Python 标准库：`collections.abc`、`threading`、`typing`

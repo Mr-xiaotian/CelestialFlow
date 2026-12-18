@@ -1,6 +1,6 @@
 # src/celestialflow/benchmark/util_benchmark.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `benchmark/util_benchmark.py` 提供执行器与任务图的性能基准测试，用于对比不同执行模式 / 图模式的耗时差异。
 
@@ -253,5 +253,5 @@ asyncio.run(
 7. **节点类型限制**：`clone_graph` 支持 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 及其混合图；含其他节点类型时抛 `ConfigurationError`。
 8. **非法模式**：`execution_modes` / `graph_modes` 中传入 `serial` / `thread` / `async` 以外的字符串时，会在 `set_execution_mode()` / `set_graph_mode()` 处抛出 `InvalidOptionError`。
 9. **计时口径**：两个函数都使用 `time.perf_counter()`，计时窗口包含 `run()` / `run_async()` 的运行期资源装配与收尾，因此数值偏大且不等于纯任务执行时间。
-10. **克隆保留的配置**：`clone_node` 复制 `name` / `func` / `execution_mode` / `max_workers` / `max_retries` / `max_queue_size` / `max_info` / `skip_func` 与 `retry_exceptions`；已注册的观察者与运行期状态不会复制。
+10. **克隆保留的配置**：`clone_node` 复制 `name` / `func` / `execution_mode` / `max_workers` / `max_retries` / `max_queue_size` / `max_info` / `skip_func` / `delay_func` 与 `retry_exceptions`；已注册的观察者与运行期状态不会复制。
 11. **内部工具**：`util_benchmark.py` 本体属于 benchmark 内部模块，外部代码请通过 `from celestialflow import benchmark_executor, benchmark_graph` 访问。

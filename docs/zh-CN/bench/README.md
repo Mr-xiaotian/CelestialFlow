@@ -1,6 +1,6 @@
 # bench/ 基准测试总览
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/12/18
 
 ## 说明
 
@@ -51,7 +51,7 @@
 | 文档 | 说明 |
 |------|------|
 | `bench_lock_overhead.md` | 锁竞争与同步开销 |
-| `bench_funnel_vs_lock.md` | 漏斗（队列 + 单消费者）与加锁（`ValueWrapper`）的同步机制对比 |
+| `bench_funnel_vs_lock.md` | 漏斗（队列 + 单消费者）与加锁（共享计数器）的同步机制对比 |
 | `bench_datastructures.md` | 常见数据结构与跨进程结构性能基线 |
 | `bench_hash.md` | 对象稳定哈希策略对比（`normalize_for_hash` + 多种序列化/哈希组合） |
 | `bench_hash_container.md` | 容器类对象哈希性能对比 |

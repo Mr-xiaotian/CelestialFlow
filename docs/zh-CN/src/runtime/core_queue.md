@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/core_queue.py
 
-> 📅 最后更新日期: 2026/09/24
+> 📅 最后更新日期: 2026/12/18
 
 `core_queue.py` 提供了 `TaskInQueue` 和 `TaskOutQueue` 两个类，用于连接任务图中不同节点的管道。它们支持多生产者、多消费者模型，并集成了终止信号合并功能。
 
@@ -23,11 +23,9 @@
 class TaskInQueue[T]:
     def __init__(
         self,
-        out_name: str,
         maxsize: int = 0,
     ) -> None:
         """
-        :param out_name: 当前节点唯一名称
         :param maxsize: 队列最大容量，默认为 0（无限制）
         """
 ```
@@ -36,10 +34,9 @@ class TaskInQueue[T]:
 
 | 属性 | 类型 | 说明 |
 |------|------|------|
-| `out_name` | `str` | 当前节点唯一名称 |
 | `queue` | `Queue[TaskEnvelope[T] \| TerminationSignal]` | 底层线程安全队列 |
 | `source_names` | `list[str]` | 上游来源名称列表 |
-| `termination_dict` | `dict[str, int]` | 已记录的终止信号来源 → ID |
+| `_termination_dict` | `dict[str, int]` | 已记录的终止信号来源 → ID |
 
 队列在内部自动创建，无需外部传入。上游来源通过 `add_source_name()` 动态添加。
 
@@ -76,7 +73,7 @@ def get(self) -> TaskEnvelope[T] | TerminationIdPool:
 def drain(self) -> list[TaskEnvelope[T]]:
     """
     清空队列中的所有任务，返回任务列表。
-    记录终止信号但不会返回 TerminationIdPool（仅用于同步环境，如 _finish_start）。
+    记录终止信号但不会返回 TerminationIdPool（仅用于同步环境，如 finish_start）。
     """
 ```
 
@@ -107,7 +104,7 @@ def _merge_termination(self) -> TerminationIdPool:
     """合并所有 source_names 的终止信号；存在遗漏来源时抛 TerminationMergeError。"""
 ```
 
-> `_merge_termination()` 只合并来自 `source_names` 的终止信号，不处理 `"input"` 注入的直接终止，也不处理 `self.out_name` 的合并后终止。
+> `_merge_termination()` 只合并来自 `source_names` 的终止信号，不处理 `"input"` 注入的直接终止，也不处理本节点自身合并后的终止信号。
 
 ## TaskOutQueue
 
@@ -117,12 +114,9 @@ def _merge_termination(self) -> TerminationIdPool:
 
 ```python
 class TaskOutQueue[T]:
-    def __init__(
-        self,
-        in_name: str,
-    ) -> None:
+    def __init__(self) -> None:
         """
-        :param in_name: 当前节点唯一名称，用于记录日志
+        任务输出队列类，用于管理多个输出队列
         """
 ```
 
@@ -184,7 +178,7 @@ def add_queue(self, name: str, queue: Any) -> None:
                                                     ↓
                                             in_queue.get()
                                                     ↓
-                                        termination_dict[source] = id
+                                        _termination_dict[source] = id
                                                     ↓
                                         所有 source 集齐？→ 是 → merge → TerminationIdPool
                                         输入直接终止？    → 是 → 立即返回
@@ -213,9 +207,8 @@ from celestialflow.runtime.util_types import TerminationSignal, TerminationIdPoo
 
 # ===== TaskInQueue 使用示例 =====
 
-# 创建输入队列，指定当前节点名称和队列容量
+# 创建输入队列，指定队列容量
 in_queue = TaskInQueue(
-    out_name="processor",
     maxsize=0,  # 0 表示无限制
 )
 
@@ -240,9 +233,7 @@ print(f"上游来源数: {len(in_queue.source_names)}")
 # ===== TaskOutQueue 使用示例 =====
 
 # 创建输出队列（初始为空，后续通过 add_queue 动态添加通道）
-out_queue = TaskOutQueue(
-    in_name="processor",
-)
+out_queue = TaskOutQueue()
 
 # 动态添加下游队列通道（注意参数顺序：先名称，后队列）
 consumer_q1 = ThreadQueue()
@@ -269,7 +260,7 @@ print(f"consumer3 收到: {consumer_q3.get().get_task()}")
 # ===== 终止信号合并 =====
 
 # 新建一个只用于演示合并的输入队列
-merge_queue = TaskInQueue(out_name="merger")
+merge_queue = TaskInQueue()
 merge_queue.add_source_name("producer1")
 merge_queue.add_source_name("producer2")
 
@@ -285,9 +276,7 @@ if isinstance(result, TerminationIdPool):
 
 # ===== drain 清空队列 =====
 # 创建新队列并放入残留任务
-residual_q = TaskInQueue(
-    out_name="drain_test",
-)
+residual_q = TaskInQueue()
 residual_q.add_source_name("src")
 residual_q.put(TaskEnvelope(task="leftover", id=5))
 
@@ -301,4 +290,4 @@ print(f"残留任务数: {len(leftovers)}")
 1. **多通道**: `TaskOutQueue` 管理多个下游队列
 2. **来源管理**: `add_source_name` 和 `add_queue` 均防重（`DuplicateNodeError`）
 3. **终止合并**: `_merge_termination` 会检查是否遗漏 source，遗漏则抛 `TerminationMergeError`
-4. **drain 特性**: 仅在同步环境（`_finish_start`）中使用，用于收集未消费任务
+4. **drain 特性**: 仅在同步环境（`finish_start`）中使用，用于收集未消费任务

@@ -1,6 +1,6 @@
 # src/celestialflow/reporter/core_snapshot.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `core_snapshot.py` 负责**周期性状态快照**：`SnapshotTicker` 作为节拍 ticker，按拍从 `MetricsView` 读取整图指标，经 [`util_snapshot.py`](./util_snapshot.md) 的 `to_status_snapshot()` 投影后写入快照 sink（通常是 [`PushObserver`](./core_push.md)），由后台 `PushSpout` 异步发送。
 
@@ -13,7 +13,7 @@ class SnapshotSink(Protocol):
     def push_snapshot(self, snapshot: dict[str, dict[str, Any]]) -> None: ...
 ```
 
-注入目标只需暴露 `push_snapshot()`，从而让快照 ticker 与具体推送实现解耦。`PushObserver` 满足本协议。
+快照写入目标只需暴露 `push_snapshot()`，从而让快照 ticker 与具体推送实现解耦。`PushObserver` 满足本协议。
 
 ## SnapshotTicker
 
@@ -93,9 +93,21 @@ class RecordingSink:
 
 metrics = MetricsObserver()
 metrics.on_event(
-    NodeStartEvent(node="A", execution_mode="serial", max_workers=1, start_time=100.0)
+    NodeStartEvent(
+        node="A", execution_mode="serial", max_workers=1, timestamp=100.0
+    )
 )
-metrics.on_event(TaskInputEvent(node="A", task=1, task_repr="1", input_id=1))
+metrics.on_event(
+    TaskInputEvent(
+        node="A",
+        task=1,
+        task_repr="1",
+        input_id=1,
+        parent_ids=(),
+        from_node="",
+        timestamp=100.0,
+    )
+)
 metrics.on_event(
     TaskSuccessEvent(
         node="A",
@@ -106,6 +118,7 @@ metrics.on_event(
         elapsed=0.1,
         task_id=1,
         success_id=1,
+        timestamp=100.1,
     )
 )
 metrics.on_event(
@@ -114,7 +127,7 @@ metrics.on_event(
         execution_mode="serial",
         max_workers=1,
         elapsed=0.1,
-        end_time=100.1,
+        timestamp=100.1,
     )
 )
 
@@ -139,7 +152,7 @@ observer = PushObserver("demo", "http://127.0.0.1:5005", metrics)
 ticker = SnapshotTicker(metrics, observer)
 
 ticker.on_tick(TickEvent(seq=1, fired_at=0.0, wall_time=0.0))
-observer.on_event(GraphEndEvent(graph="Demo", end_time=1.0, elapsed=1.0))
+observer.on_event(GraphEndEvent(graph="Demo", elapsed=1.0, timestamp=1.0))
 ```
 
 未 `start()` 的 `PushObserver` 不会发起网络请求，记录会留在 spout 队列中，便于离线检查。

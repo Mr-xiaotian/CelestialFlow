@@ -1,6 +1,6 @@
 # Other 模块
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 概述
 
@@ -80,7 +80,7 @@ worker.StartWorkerPool(
 1. **CelestialTree 客户端**:
    - 与 `TaskGraph` 紧密集成，自动记录任务事件
    - 依赖 `observer` 模块的事件发射机制（`Event` 子类经 `ObserverHub.on_event()` 分发）
-   - 为 `web` 模块提供溯源数据支持
+   - 为外部监控 / 可视化服务提供溯源数据支持
 
 2. **Go Worker**:
    - 与 `demo/demo_redis.py` 中的 `redis_push()` / `redis_wait()` 等 helper 配合

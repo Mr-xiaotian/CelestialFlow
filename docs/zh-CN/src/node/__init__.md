@@ -1,6 +1,6 @@
 # src/celestialflow/node/__init__.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -36,7 +36,7 @@ __all__ = [
 | `TaskSplitter` | `core_nodes` | `BaseTaskNode[T, Iterable[RItem], RItem]` | 拆分器，将单个任务拆为多个子任务（1→N） |
 | `TaskRouter` | `core_nodes` | `BaseTaskNode[T, dict[str, Y], Y]` | 路由器，`func` 返回 `{下游名称: 载荷}` 映射并据此分发 |
 
-> 三个节点类均未定义自己的 `__init__`，直接复用 `BaseTaskNode.__init__(name, func, *, execution_mode="serial", max_workers=None, max_retries=1, max_queue_size=0, max_info=50, skip_func=None)`；`func` 必填。
+> 三个节点类均未定义自己的 `__init__`，直接复用 `BaseTaskNode.__init__(name, func, *, execution_mode="serial", max_workers=None, max_retries=1, max_queue_size=0, max_info=50, skip_func=None, delay_func=None)`；`func` 必填。
 
 ## 使用示例
 
@@ -102,6 +102,6 @@ router = TaskRouter("LengthRouter", route_by_length)
 
 ## 注意事项
 
-1. **基类非公共 API**：`BaseTaskNode` 与 `TaskDispatch` 不会出现在 `__all__` 中。如需自定义节点行为，请继承 `TaskExecutor` 并覆写 `process_task_success`。
+1. **基类非公共 API**：`BaseTaskNode` 与 `TaskDispatch` 不会出现在 `__all__` 中。如需自定义节点行为，请继承 `TaskExecutor` 并覆写 `on_task_success`。
 2. **入口层一致性**：从 `celestialflow` 顶层包入口（`docs/zh-CN/src/__init__.md`）也可直接 `import` 上述三个符号。
 3. **生命周期**：所有节点 `start()` / `start_async()` 是一次性调用，执行完毕后应新建实例而不是复位复用。

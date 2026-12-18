@@ -1,6 +1,6 @@
 # bench/bench_observer.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -66,12 +66,13 @@ def run_benchmark(
 |------|------|
 | `NodeStartEvent` | 用当前累计的 `_total` 创建 `tqdm(total=...)` |
 | `TaskInputEvent` | `_total += 1`；进度条已创建时同步扩展 `total` 并 `refresh()` |
-| `TaskSuccessEvent` / `TaskFailEvent` / `TaskSkipEvent` | 复用 `_advance(1)` 推进进度 |
+| `TaskSkipEvent` / `TaskSuccessEvent` / `TaskFailEvent` | 按生命周期顺序分派，复用 `_advance(1)` 推进进度 |
 | `NodeEndEvent` | 关闭进度条 |
 
-未列出的 `TaskRetryEvent`、终止信号事件与图事件不会命中任何分支，由 `match` 自然忽略。
+未列出的 `TaskStartEvent`、`TaskRetryEvent`、终止信号事件与图事件不会命中任何分支，由 `match` 自然忽略。
+所有观测事件均为不可变 dataclass 且携带 `timestamp` 字段（墙钟时间，秒），`TqdmObserver` 仅按事件类型分派，不读取该字段。
 `Observer` 基类当前只提供 `on_event` 与 `handle_exception`，不再有
-`on_node_start` / `on_task_success` 等逐个事件回调。
+`on_node_start` / `on_task_success` 等逐个事件回调。`PrintObserver` 已迁移至 `celestialflow.display`，仍通过包根 `celestialflow` 导出。
 
 ### 工作函数
 

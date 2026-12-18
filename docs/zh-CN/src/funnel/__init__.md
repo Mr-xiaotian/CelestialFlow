@@ -1,6 +1,6 @@
 # src/celestialflow/funnel/__init__.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 Funnel 模块提供了 CelestialFlow 的队列通信基础设施，是 Persistence 模块中 `LogSpout`/`LogInlet` 和 `LifecycleSpout`/`LifecycleInlet` 的底层基类。
 
@@ -43,7 +43,7 @@ classDiagram
         +get_counter() PendingCounter
         +get_pending_count() int
         +_before_start() None
-        +_handle_record(record) None
+        +handle_record(record) None
         +_after_stop() None
     }
     class BaseInlet {
@@ -89,7 +89,7 @@ from celestialflow.funnel import BaseSpout, BaseInlet
 
 # 1. 自定义 Spout：将收到的记录打印到控制台
 class PrintSpout(BaseSpout):
-    def _handle_record(self, record):
+    def handle_record(self, record):
         print(f"Spout 收到: {record}")
 
 
@@ -135,7 +135,7 @@ class FileSpout(BaseSpout):
     def _before_start(self):
         print(f"打开文件: {self.filename}")
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         print(f"处理记录: {record}")
 
     def _after_stop(self):

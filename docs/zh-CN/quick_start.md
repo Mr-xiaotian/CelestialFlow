@@ -1,6 +1,6 @@
 # 快速开始（Quick Start）
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/12/18
 
 本节将引导你快速安装并运行 **TaskGraph**，通过示例体验其任务图调度机制。
 
@@ -97,4 +97,4 @@ pytest tests/node/test_node.py
 - `tests/graph/test_graph.py` 包含图结构相关测试：DAG 构建、分层调度、线程模式、循环/网格/完全图结构等。
 - `tests/node/test_node.py` 包含节点相关测试：类型、元信息、调度与生命周期等。
 
-在代码运行过程中，你可以通过日志、`PrintObserver`（控制台观察者）、`MetricsObserver`（指标观察者）或 `ReportConfig` 远程上报查看运行情况。`MetricsObserver` 需要在运行前通过 `graph.add_observer(...)` 注册并保留实例，运行后调用 `get_node_metrics()` / `get_graph_metrics()` 读取统计。
+在代码运行过程中，你可以通过日志、`PrintObserver`（控制台观察者，位于 `display` 模块）或 `ReportConfig` 远程上报查看运行情况。框架在运行入口会自动注册 `MetricsObserver`：运行期间或结束后，通过 `graph.get_metrics()` / `node.get_metrics()` 获取只读的 `MetricsView`（尚未开始运行时返回 `None`），再调用 `get_node_metrics()` / `get_graph_metrics()` 读取统计。

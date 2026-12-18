@@ -1,6 +1,6 @@
 # src/celestialflow/reporter/core_inject.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `core_inject.py` 实现**远程任务注入**：`InjectionTicker` 作为节拍 ticker，按固定拍数从远程服务拉取待注入的任务与终止符，交给 `InjectionTarget`（通常是 `TaskGraph`）。
 
@@ -135,7 +135,7 @@ sequenceDiagram
 
 ## 使用示例
 
-下面的示例用最小替身替代 HTTP 会话与图，演示一次拉取与注入。示例把测试替身赋给内部会话，仅用于离线演示；生产环境由 `start()` 创建真实会话：
+下面的示例用最小替身替代 HTTP 会话与图，演示一次拉取与注入。示例把测试替身赋给公开的 `ticker.session` 属性，仅用于离线演示；生产环境由 `start()` 创建真实会话：
 
 ```python
 from collections.abc import Iterable, Mapping, Sequence
@@ -175,10 +175,12 @@ ticker = InjectionTicker(
     session_id="session-1",
     target=DemoGraph(),
 )
-ticker._session = StubSession()  # 离线演示；生产环境使用 ticker.start()
+ticker.session = StubSession()  # 离线演示；生产环境使用 ticker.start()
 
-# seq=5 命中 tick_period=5 的节拍
-ticker.on_tick(TickEvent(seq=5, fired_at=4.0, wall_time=0.0))
+# seq=6 命中 tick_period=5（第 1、6、11… 拍）
+event = TickEvent(seq=6, fired_at=5.0, wall_time=0.0)
+if ticker.should_tick(event):
+    ticker.on_tick(event)
 ```
 
 输出：

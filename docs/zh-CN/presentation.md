@@ -1,6 +1,6 @@
 # CelestialFlow 技术分享
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ---
 
@@ -11,7 +11,7 @@
 **下一代 Python 任务编排引擎**
 
 - 轻量级 · 图驱动 · 高性能 · 可观测
-- 版本 3.3.5 | Python 3.12+
+- 版本 3.3.6 | Python 3.12+
 - 支持 DAG / 环形图 / 分布式执行 / 可观测执行链路
 
 ---
@@ -127,7 +127,7 @@ TaskGraph(
 - **调度模式**：
   - `serial`：节点串行启动，依赖关系由队列自然保证
   - `thread` / `async`：节点并发启动，通过线程或协程并行执行
-- **状态管理**：`node_dict`（节点对象集合）、`metrics_of(graph).get_node_metrics(...)`（节点指标快照）、`get_node_meta()`（节点元信息）
+- **状态管理**：`node_dict`（节点对象集合）、`graph.get_metrics()`（返回 `MetricsView`，未运行前为 `None`；再调用 `get_node_metrics(...)` 取节点指标快照）、`get_node_meta()`（节点元信息）
 - **图分析**：基于 NetworkX 构建有向图，检测 DAG 性质，计算拓扑层级
 
 ---
@@ -146,7 +146,9 @@ classDiagram
         +execution_mode: str
         +max_workers: int
         +max_retries: int
-        +metrics: NodeMetrics
+        +skip_func: Callable | None
+        +delay_func: Callable | None
+        +get_metrics(): MetricsView | None
         +run(init_tasks_dict)
         +run_async(init_tasks_dict)
     }
@@ -255,10 +257,11 @@ graph TD
   - `succeeded`：成功处理数
   - `failed`：最终失败数（超出重试次数）
   - `skipped`：跳过任务数（框架保留的去重/跳过计数维度）
+  - `running`：正在执行的任务数，由 `TaskStartEvent` 登记、`TaskSuccessEvent` / `TaskFailEvent` 移除
   - `processed`：`succeeded + failed + skipped`
   - `pending`：`input_total - processed`
 
-- **状态与时间**：`NodeStatus`（`NOT_STARTED`/`RUNNING`/`STOPPED`）由 `MetricsObserver.on_event()` 在收到 `NodeStartEvent` / `NodeEndEvent` 时维护；`start_time` / `end_time` 直接取对应事件携带的时间戳，指标观察者不再自行采样系统时间
+- **状态与时间**：`NodeStatus`（`NOT_STARTED`/`RUNNING`/`STOPPED`）由 `MetricsObserver.on_event()` 在收到 `NodeStartEvent` / `NodeEndEvent` 时维护；`start_time` / `end_time` 直接取对应事件携带的 `timestamp` 字段，指标观察者不自行采样系统时间
 - **终止判定**：`is_tasks_finished()` 比较输入与已处理计数
 
 ---
@@ -448,9 +451,9 @@ CelestialFlowError (基类)
   - 框架内部按 `execution_mode` 选择 `TaskInQueue` / `TaskOutQueue` 的串行或并发实现
   - 串行模式零同步开销
 
-- **指标计数器分级**
-  - `ValueWrapper` 默认自建真实 `threading.Lock`，保证线程安全
-  - 也可传入共享锁，或传入 `NoOpContext` 在单线程下关闭加锁
+- **指标写读分离**
+  - `MetricsObserver` 用一把 `threading.Lock` 保护按节点组织的计数字典（含执行中任务集合 `_running`），无需在每个计数器上单独包装锁
+  - 读取时在锁内构造不可变的 `NodeMetrics` 快照，运行期间可随时通过 `get_metrics()` 查询
 
 - **前端增量渲染（celestialflow-web）**
   - 外部 Web 项目对状态做变更检测，仅 re-render 变化的 DOM 区域
@@ -648,7 +651,7 @@ graph LR
   - 框架内部按 `execution_mode` 选择 `TaskInQueue` / `TaskOutQueue` 的串行或并发实现
 
 - **指标后端可扩展**
-  - `ValueWrapper` 可传入共享锁或 `NoOpContext` 适配不同并发模型
+  - `MetricsObserver` 通过 `MetricsView` 协议暴露只读快照，可按需替换或扩展指标实现
   - 上游/下游计数器按节点名分别记录，便于扩展
 
 - **持久化可定制**
@@ -711,7 +714,7 @@ graph LR
 
 **CelestialFlow** — 图驱动 · 轻量级 · 高性能 · 可观测
 
-- 版本：3.3.1
+- 版本：3.3.6
 - Python：3.12+
 - 依赖：`pip install celestialflow`
 

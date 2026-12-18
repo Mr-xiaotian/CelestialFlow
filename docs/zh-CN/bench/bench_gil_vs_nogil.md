@@ -1,6 +1,6 @@
 # bench/bench_gil_vs_nogil.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -29,7 +29,7 @@
 - **I/O 任务**：`time.sleep()` 模拟阻塞等待
 - **图结构**：固定为 3 个 node 的简单串联流水线（`node_1 → node_2 → node_3`），避免图拓扑差异干扰结果
 - **重复次数**：默认每个 workload 运行 3 次，统计平均值 / 最小值 / 最大值 / 标准差（`stdev_seconds`，单轮时为 `0.0`）
-- **正确性校验**：每次运行后通过 `metrics_of()` 从运行对象的 hub 中取回 `MetricsObserver`，比对 sink 节点的 `succeeded` 数与任务数，不一致直接抛 `RuntimeError`
+- **正确性校验**：每次运行后分别调用 `executor.get_metrics()` / `graph.get_metrics()` 获取 `MetricsView`，再通过其 `get_node_metrics(name)` 读取执行器自身或 sink 节点的 `succeeded` 数并与任务数比对；metrics view 缺失、节点指标缺失或数量不一致时直接抛 `RuntimeError`
 
 ## 关键配置
 

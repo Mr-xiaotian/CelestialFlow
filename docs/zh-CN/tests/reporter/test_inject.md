@@ -1,6 +1,6 @@
 # tests/reporter/test_inject.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -80,9 +80,10 @@ sequenceDiagram
 
 ### 会话生命周期
 
-- `start()` 仅在 `_session is None` 时创建 `requests.Session`，重复调用不重复创建。
+- `start()` 仅在 `session is None` 时创建 `requests.Session`，重复调用不重复创建。
 - `stop()` 关闭会话并置回 `None`，重复调用安全。
 - `on_tick` 在会话缺失（未 `start` 或已 `stop`）时抛 `InitializationError("injection session is not initialized")`，不会尝试网络请求。
+- 测试中的非生命周期用例直接给 `handler.session` 赋 `FakeSession`，从而绕过 `start()` 的会话创建。
 
 ## 运行方式
 

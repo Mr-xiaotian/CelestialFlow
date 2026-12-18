@@ -1,13 +1,13 @@
 # bench/bench_funnel_vs_lock.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
 对比两种让多个生产者线程安全更新同一份共享状态的机制：
 
 - **漏斗（funnel）**：生产者只把记录投入队列，由单个 `BaseSpout` 后台线程串行消费，即不同步地更新状态。
-- **加锁（`ValueWrapper`）**：生产者持共享 `Lock` 直接更新状态，即同步更新。
+- **加锁（`SharedCounter`）**：生产者持共享 `Lock` 直接更新共享计数器，即同步更新。
 
 脚本在**相同负载**下（相同生产者数量、相同总记录数、相同单条记录处理开销）运行两类机制，回答的问题是：
 
@@ -25,10 +25,12 @@
 
 | 场景 | 同步方式 | 说明 |
 |------|---------|------|
-| `lock` | `ValueWrapper` + 共享 `Lock` | 生产者持锁更新，写操作同步可见。对应 `MetricsObserver` 中用 `threading.Lock` 保护共享计数的用法 |
-| `nolock` | `ValueWrapper`，不挂锁 | 刻意不加锁的基线，用于量化锁本身的开销，而非正确性演示（见下方“可能出现的问题”） |
-| `sharded` | 每个生产者一个无锁 `ValueWrapper` | 结束时汇总。无任何跨线程争用，但只适用于可聚合负载，无法表达共享记录流 |
+| `lock` | `SharedCounter` + 共享 `Lock` | 生产者持锁更新共享计数器，写操作同步可见。对应 `MetricsObserver` 中用 `threading.Lock` 保护共享计数的用法 |
+| `nolock` | `SharedCounter`，不挂锁 | 刻意不加锁的基线，用于量化锁本身的开销，而非正确性演示（见下方“可能出现的问题”） |
+| `sharded` | 每个生产者一个无锁 `SharedCounter` | 结束时汇总。无任何跨线程争用，但只适用于可聚合负载，无法表达共享记录流 |
 | `funnel` | `BaseInlet` + `BaseSpout` | 生产者调用 `CountingInlet.emit()`（内部转调 `BaseInlet.send()`）入队；`CountingSpout` 单线程串行消费并更新状态 |
+
+脚本内部用 bench 自有的 `SharedCounter` 封装共享计数器：构造参数 `use_lock=True` 时为 `add()` 与 `get()` 挂载同一把 `threading.Lock`，`use_lock=False` 时直接读写 `value`。`lock` / `nolock` 由 `run_lock_scenario()` 驱动，`sharded` 由 `run_sharded_scenario()` 驱动；funnel 场景的接收端是 `CountingSpout`，其 `handle_record()` 逐条消费并校验序号连续性。
 
 `funnel` 场景中记录形如 `(producer_id, seq)`，`CountingSpout` 会在消费时校验同一生产者内 `seq` 是否严格连续，因此 `order_violations` 是漏斗“有序单写流”这一保证的实测验证。
 `lock` / `nolock` / `sharded` 不建模记录流，该维度为 `n/a`：加锁只保证单次更新的原子性，要拿到跨生产者的 FIFO 次序需要额外设计（如分片 + 归并）。
@@ -53,7 +55,7 @@ flowchart LR
         P1a["Producer 1 (生产者)"] --> LK["shared Lock (共享锁)"]
         P2a["Producer 2 (生产者)"] --> LK
         PNa["Producer N (生产者)"] --> LK
-        LK --> VW["ValueWrapper (共享状态)"]
+        LK --> SC["SharedCounter (共享计数器)"]
     end
 
     subgraph Funnel["funnel：异步更新"]
@@ -75,7 +77,7 @@ flowchart LR
 |------|-------|------|
 | `--items` | `400000` | 每轮的总记录 / 更新次数 |
 | `--producers` | `4` | 生产者线程数 |
-| `--readers` | `0` | 读线程数，`lock` 场景轮询 `ValueWrapper.get()`，`funnel` 场景轮询 `get_pending_count()` |
+| `--readers` | `0` | 读线程数，`lock` 场景轮询 `SharedCounter.get()`，`funnel` 场景轮询 `get_pending_count()` |
 | `--work-iters` | `0` | 单条记录的模拟处理开销（纯 CPU 变换迭代次数），`0` 表示不模拟 |
 | `--repeats` | `3` | 每个场景的重复轮数 |
 | `--scenarios` | `lock,nolock,sharded,funnel` | 逗号分隔，只运行选中的场景 |
@@ -97,7 +99,7 @@ flowchart LR
 1. **`nolock` 不能用来演示“无锁会算错”**：在启用 GIL 的解释器上，`counter.value += 1` 的竞争窗口（数个字节码）远小于线程切换粒度，本机实测 200 万次更新仍未丢计数。该场景只能当作“无同步的性能上界”；只有在 free-threaded 构建下才会真正丢更新。
 2. **`peak_pending` 是下界**：按 0.5ms 间隔采样，短促的积压峰值可能被漏掉。
 3. **端到端吞吐由接收端决定**：`funnel` 把处理集中到单个消费线程，串行工作量与 `lock` 在临界区内完成的工作量相同，因此不应期待 `total` 明显变优。
-4. **`--readers` 会造成重度干扰**：所有读线程自旋争用写路径上的同一把锁（`lock` 场景是 `ValueWrapper` 的锁，`funnel` 场景是 `PendingCounter` 的锁）。两种设计都要为读付代价，`funnel` 的入队路径同样会被拖慢。
+4. **`--readers` 会造成重度干扰**：所有读线程自旋争用写路径上的同一把锁（`lock` 场景是 `SharedCounter` 的锁，`funnel` 场景是 `PendingCounter` 的锁）。两种设计都要为读付代价，`funnel` 的入队路径同样会被拖慢。
 5. **`--work-iters` 是 GIL 受限的纯 CPU 负载**：本机 GIL 开启时两端吞吐接近；free-threaded 构建下结论可能不同。
 6. **`sharded` 不是通用解**：它没有共享记录流，只适用于可聚合负载，放在这里是为了给出“无争用”的参照点。
 7. **`drain` 在无队列场景为噪声**：`lock` / `nolock` / `sharded` 的 `drain` 应当视为 `0`，实测出现的 `0.0000s ~ 0.0008s` 来自读线程回收。
@@ -223,4 +225,3 @@ python bench/bench_funnel_vs_lock.py --repeats 5
 
 - Python 标准库：`argparse`、`statistics`、`sys`、`threading`、`time`、`dataclasses`、`pathlib`
 - 项目源码中的 `celestialflow.funnel`（`BaseInlet`、`BaseSpout`）
-- 项目源码中的 `celestialflow.runtime.util_types`（`ValueWrapper`、`NoOpContext`）

@@ -1,6 +1,6 @@
 # tests/ticker/test_hub.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -73,7 +73,7 @@
 
 ### 分发与过滤
 
-`TickHub.on_tick` 遍历 `_snapshot()`（当前 ticker 元组的引用），对每个 ticker 先调用 `should_tick(event)`，命中才调用 `on_tick(event)`。周期语义完全由 `Ticker` 提供：
+`TickHub.on_tick` 遍历 `snapshot()`（当前 ticker 元组的引用），对每个 ticker 先调用 `should_tick(event)`，命中才调用 `on_tick(event)`。周期语义完全由 `Ticker` 提供：
 
 ```text
 should_tick(event) == (event.seq - 1) % tick_period == 0
@@ -103,7 +103,7 @@ outer(period=1) → inner(period=2) → ticker(period=3)
 ```mermaid
 flowchart LR
     E[TickEvent] --> H[TickHub.on_tick]
-    H --> S["_snapshot() 元组"]
+    H --> S["snapshot() 元组"]
     S --> F1{ticker.should_tick?}
     F1 -- 否 --> N[跳过]
     F1 -- 是 --> O[ticker.on_tick]

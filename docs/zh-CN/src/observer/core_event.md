@@ -1,6 +1,6 @@
 # src/celestialflow/observer/core_event.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `core_event.py` 定义了观察者体系中的**全部事件类型**。它们作为 `Observer.on_event()` 的入参，描述任务 / 节点 / 任务图生命周期的各类变化。所有事件均继承统一基类 `Event`，且为 `frozen=True, slots=True` 的只读 `dataclass`。
 
@@ -15,9 +15,10 @@ classDiagram
     class NodeStartEvent
     class NodeEndEvent
     class TaskInputEvent
+    class TaskSkipEvent
+    class TaskStartEvent
     class TaskSuccessEvent
     class TaskFailEvent
-    class TaskSkipEvent
     class TaskRetryEvent
     class TerminationInputEvent
     class TerminationMergeEvent
@@ -27,9 +28,10 @@ classDiagram
     Event <|-- NodeStartEvent
     Event <|-- NodeEndEvent
     Event <|-- TaskInputEvent
+    Event <|-- TaskSkipEvent
+    Event <|-- TaskStartEvent
     Event <|-- TaskSuccessEvent
     Event <|-- TaskFailEvent
-    Event <|-- TaskSkipEvent
     Event <|-- TaskRetryEvent
     Event <|-- TerminationInputEvent
     Event <|-- TerminationMergeEvent
@@ -37,25 +39,26 @@ classDiagram
     Event <|-- GraphEndEvent
 ```
 
-`Event` 仅提供类型标识，使用 `__slots__ = ()` 不携带任何状态；各具体事件自身是 `slots` 数据类，因此继承不会带来额外的 `__dict__` 开销。
+`Event` 仅提供类型标识，使用 `__slots__ = ()` 不携带任何状态；各具体事件自身是 `slots` 数据类，因此继承不会带来额外的 `__dict__` 开销。具体事件均携带 `timestamp: float`，表示事件发生时的墙钟时间（秒）。
 
 ## 事件一览
 
 | 事件 | 字段 | 触发时机 |
 |------|------|----------|
-| `NodeStartEvent` | `node`、`execution_mode`、`max_workers`、`start_time` | 节点启动 |
-| `NodeEndEvent` | `node`、`execution_mode`、`max_workers`、`elapsed`、`end_time` | 节点结束 |
-| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`parent_ids`、`from_node` | 任务进入节点输入队列 |
-| `TaskSuccessEvent` | `node`、`task`、`task_repr`、`result`、`result_repr`、`elapsed`、`task_id`、`success_id` | 任务成功处理 |
-| `TaskFailEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`error_id` | 任务最终失败 |
-| `TaskSkipEvent` | `node`、`task`、`task_repr`、`task_id`、`skip_id` | 任务被跳过 |
-| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`retry_times`、`retry_id` | 任务失败但触发重试 |
-| `TerminationInputEvent` | `node`、`termination_id` | 终止信号进入输入队列 |
-| `TerminationMergeEvent` | `node`、`parent_ids`、`termination_id` | 多来源终止信号被合并 |
-| `GraphStartEvent` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` | 任务图启动 |
-| `GraphEndEvent` | `graph`、`end_time`、`elapsed` | 任务图结束 |
+| `NodeStartEvent` | `node`、`execution_mode`、`max_workers`、`timestamp` | 节点启动 |
+| `NodeEndEvent` | `node`、`execution_mode`、`max_workers`、`elapsed`、`timestamp` | 节点结束 |
+| `TaskInputEvent` | `node`、`task`、`task_repr`、`input_id`、`parent_ids`、`from_node`、`timestamp` | 任务进入节点输入队列 |
+| `TaskSkipEvent` | `node`、`task`、`task_repr`、`task_id`、`skip_id`、`timestamp` | 任务被跳过 |
+| `TaskStartEvent` | `node`、`task`、`task_repr`、`task_id`、`timestamp` | 任务开始执行（每个任务仅一次，跳过与重试不发布） |
+| `TaskSuccessEvent` | `node`、`task`、`task_repr`、`result`、`result_repr`、`elapsed`、`task_id`、`success_id`、`timestamp` | 任务成功处理 |
+| `TaskFailEvent` | `node`、`task`、`task_repr`、`exception`、`task_id`、`error_id`、`timestamp` | 任务最终失败 |
+| `TaskRetryEvent` | `node`、`task`、`task_repr`、`exception`、`fail_times`、`delay_time`、`task_id`、`retry_id`、`timestamp` | 任务失败但触发重试 |
+| `TerminationInputEvent` | `node`、`termination_id`、`timestamp` | 终止信号进入输入队列 |
+| `TerminationMergeEvent` | `node`、`parent_ids`、`termination_id`、`timestamp` | 多来源终止信号被合并 |
+| `GraphStartEvent` | `graph`、`graph_mode`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta`、`timestamp` | 任务图启动 |
+| `GraphEndEvent` | `graph`、`elapsed`、`timestamp` | 任务图结束 |
 
-`TaskInputEvent` 的 `parent_ids`（默认 `()`）与 `from_node`（默认 `None`）是仅有的带默认值字段，其余字段均为必填。
+所有字段均为必填，不提供默认值；外部直接注入的 `TaskInputEvent` 使用 `parent_ids=()` 与 `from_node=""`。
 
 ## 字段说明
 
@@ -74,14 +77,14 @@ classDiagram
 
 ### 任务来源与事件血缘
 
-- `from_node`：上游来源节点名称；`None` 表示由外部直接注入。此字段是 `MetricsObserver` 区分外部注入与上游投递的依据，`LogObserver` 也用它决定日志中的来源文本（`"external"`）。
+- `from_node`：上游来源节点名称；空字符串 `""` 表示由外部直接注入。此字段是 `MetricsObserver` 区分外部注入与上游投递的依据（判断 `from_node == ""`），`LogObserver` 也用它决定日志中的来源文本（空字符串回退为 `"external"`）。
 - `parent_ids`（`TaskInputEvent`）：上游事件血缘。外部直接注入时为空元组；上游节点投递时由 `TaskExecutor` / `TaskSplitter` / `TaskRouter` 填入 `(result_id,)`，即产生该任务的 result 事件 ID。`LifecycleObserver` 将其写入 SQLite 的 `event_parents` 表，与 `events` 事件账本共同还原任务事件链。
 
-### 生命周期时间戳
+### 时间戳与耗时
 
-- `start_time`：节点 / 任务图启动的墙钟时间（秒），由 `NodeStartEvent` / `GraphStartEvent` 携带。
-- `end_time`：节点 / 任务图结束的墙钟时间（秒），由 `NodeEndEvent` / `GraphEndEvent` 携带。
+- `timestamp`：所有具体事件均携带的墙钟时间（秒）；节点 / 任务图启动与结束分别由 `NodeStartEvent.timestamp` / `NodeEndEvent.timestamp`、`GraphStartEvent.timestamp` / `GraphEndEvent.timestamp` 表示。
 - `elapsed`：节点 / 任务图 / 单次任务运行耗时（秒）。
+- `TaskRetryEvent.fail_times`：当前失败次数；`TaskRetryEvent.delay_time`：本次重试前等待秒数。
 
 时间戳在构造事件时一次性写入，下游观察者（如 `MetricsObserver`）直接读取事件字段，不再自行调用 `time.time()` 采样。
 
@@ -89,7 +92,7 @@ classDiagram
 
 - `graph`：任务图名称。
 - `graph_mode`：任务图运行模式。
-- `start_time`：任务图启动时间。
+- `timestamp`：任务图启动时间戳（秒）。
 - `is_dag`：是否为 DAG 任务图。
 - `nodes`：任务图节点名称列表。
 - `edges`：任务图边邻接表（`{from_name: [to_name, ...]}`）。
@@ -121,6 +124,7 @@ class TaskSuccessEvent(Event):
     elapsed: float
     task_id: int
     success_id: int
+    timestamp: float
 ```
 
 所有具体事件均使用 `frozen=True, slots=True`，即不可变（构造后字段不可改、可哈希）且通过 `__slots__` 节省内存。

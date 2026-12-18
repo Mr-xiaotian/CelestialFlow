@@ -1,13 +1,13 @@
 # tests/reporter/test_push.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
 验证 `celestialflow.reporter.core_push` 的推送链路：
 
 - `PushObserver.on_event(event)` 把 `GraphStartEvent` / `TaskFailEvent` 分别映射为 `GraphStartRecord` / `TaskFailRecord`，把 `GraphEndEvent` 展开为「终态快照 + 会话下线」两条记录依次入队；
-- `PushSpout._handle_record(record)` 按记录类型 POST 到不同端点，非 2xx 时抛 `ReporterError`；
+- `PushSpout.handle_record(record)` 按记录类型 POST 到不同端点，非 2xx 时抛 `ReporterError`；
 - 后台线程消费队列、单条失败不致死线程、`stop()` 时关闭 HTTP 会话；
 - `NullPushSpout` 不建立 HTTP 会话并直接丢弃记录。
 
@@ -32,9 +32,9 @@
 | `FakePostResponse` | 模拟响应：可配置 `ok` 与 `status_code` |
 | `FakePushSession` | `requests.Session` 替身：`post()` 记录 `(url, json, timeout)`；`close()` 置 `closed = True` |
 | `FakeMetricsView` | `MetricsView` 替身：`get_node_metrics()` 查表、`get_graph_metrics()` 返回整图字典 |
-| `_fail_event(...)` | 构造 `TaskFailEvent(node, task, f"({task})", exception, task_id=1, error_id)`，默认 `error_id=21`、`node="s1"`、`task="data1"`、`ValueError("oops")` |
-| `_start_event()` | 构造带图元信息的 `GraphStartEvent`（`g1` / `thread` / `is_dag=True` / 两节点及 `node_meta`） |
-| `_dequeue(observer)` | 从 `observer._spout.get_queue()` 同步取一条记录，不启动线程 |
+| `_fail_event(...)` | 构造 `TaskFailEvent(node, task, f"({task})", exception, task_id=1, error_id, timestamp=1.0)`；关键字参数默认 `error_id=21`、`node="s1"`、`task="data1"`、`exc=ValueError("oops")`，时间戳固定为 `1.0` |
+| `_start_event()` | 构造带图元信息的 `GraphStartEvent`（`g1` / `thread` / `is_dag=True` / 两节点及 `node_meta`，`timestamp=123.0`） |
+| `_dequeue(observer)` | 从 `observer.spout.get_queue()` 同步取一条记录，不启动线程 |
 
 ## 测试覆盖矩阵
 
@@ -46,7 +46,7 @@
 | `test_spout_pushes_task_fail_to_push_error_endpoint` | `POST /api/push_error` 及载荷字段 |
 | `test_spout_pushes_graph_start_to_graph_meta_endpoint` | `POST /api/push_graph_meta` 及顶层图元字段 |
 | `test_spout_pushes_graph_end_to_shutdown_endpoint` | `POST /api/shutdown_session`，载荷仅 `session_id` |
-| `test_handle_record_raises_reporter_error_on_failure` | 非 2xx 时 `_handle_record` 抛 `ReporterError` |
+| `test_handle_record_raises_reporter_error_on_failure` | 非 2xx 时 `handle_record` 抛 `ReporterError` |
 | `test_observer_thread_drains_records_and_closes_session` | 后台线程消费两条记录、队列清空、`stop()` 后会话关闭 |
 | `test_observer_thread_survives_push_failure` | 持续失败不致死线程，记录仍被消费，线程可正常停止 |
 | `test_null_spout_discards_records` | `NullPushSpout` 不创建 session，记录被排空 |
@@ -57,9 +57,9 @@
 
 | 事件 | 产生的记录 | 使用字段 |
 |------|-----------|---------|
-| `GraphStartEvent` | `GraphStartRecord` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` |
-| `GraphEndEvent` | `SnapshotRecord` + `GraphEndRecord` | 快照由 `to_status_snapshot(metrics_view.get_graph_metrics())` 生成；下线记录无字段 |
-| `TaskFailEvent` | `TaskFailRecord` | `event_id ← error_id`、`node`、`task_json ← to_persisted_payload(task)`、`error_type ← exception 类型名`、`error_message ← str(exception)`、`ts ← time.time()` |
+| `GraphStartEvent` | `GraphStartRecord` | `graph`、`graph_mode`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta`；记录 `start_time ← event.timestamp` |
+| `GraphEndEvent` | `SnapshotRecord` + `GraphEndRecord` | 快照由 `to_status_snapshot(metrics_view.get_graph_metrics())` 生成；下线记录无字段；事件的 `graph` / `elapsed` / `timestamp` 不进入记录 |
+| `TaskFailEvent` | `TaskFailRecord` | `event_id ← error_id`、`node`、`task_json ← to_persisted_payload(task)`、`error_type ← exception 类型名`、`error_message ← str(exception)`、`ts ← event.timestamp` |
 | 其它事件 | 不入队 | `match` 的 `case _: pass` |
 
 - 图结束事件连续入队两条记录，因此快照一定先于下线被发送。
@@ -81,14 +81,14 @@
 ### 后台线程与失败隔离
 
 - `PushSpout.start()` 通过 `BaseSpout._before_start()` 创建 `requests.Session`，随后启动 daemon 线程循环 `get_queue()`。
-- `_handle_record` 抛出的 `ReporterError` 由 `BaseSpout` 的消费循环捕获并打印，线程继续消费；`get_pending_count()` 在 `finally` 中递减。
+- `handle_record` 抛出的 `ReporterError` 由 `BaseSpout` 的消费循环捕获并打印，线程继续消费；`get_pending_count()` 在 `finally` 中递减。
 - `stop()` 向队列放入终止信号并 `join`（最多 5 秒），线程退出后 `_after_stop()` 关闭 session。
 - 线程用例用 `monkeypatch.setattr(push_module.requests, "Session", lambda: session)` 注入假会话，并通过 `wait_until` 等待消费完成。
 - `test_observer_thread_survives_push_failure` 使用 `ok=False` 的会话，只等待 `get_pending_count() == 0`，最后断言 `session.closed`，证明失败不会阻塞停止。
 
 ### Null 版本
 
-`NullPushSpout` 覆写 `_handle_record` 为直接丢弃，且没有覆写 `_before_start`，因此不创建任何 `requests.Session`。测试把 `requests.Session` 替换为 `pytest.fail(...)`，若被调用会立刻失败；随后启动、入队两条记录、等待队列排空并停止。
+`NullPushSpout` 覆写 `handle_record` 为直接丢弃，且没有覆写 `_before_start`，因此不创建任何 `requests.Session`。测试把 `requests.Session` 替换为 `pytest.fail(...)`，若被调用会立刻失败；随后启动、入队两条记录、等待队列排空并停止。
 
 ## 运行方式
 
@@ -111,8 +111,8 @@ uv run pytest tests/reporter/test_push.py -k "null" -v
 
 ## 注意事项
 
-- 非线程用例直接给 `spout._session` 赋假会话以绕过 `start()`；这依赖被测实现的私有字段名 `_session`，若重命名需同步修改测试。
+- 非线程用例直接给 `spout.session` 赋假会话以绕过 `start()`；`session` 是 `PushSpout` 的公开属性，若重命名需同步修改测试。
 - 线程用例依赖 `tests/conftest.py` 的 `wait_until`（通过根 `conftest` 导入），默认超时 5 秒；实际耗时应远小于该值。
-- 队列中可能残留已入队但未消费的记录，测试通过 `observer._spout.get_queue().get()` 同步取出，不启动线程。
+- 队列中可能残留已入队但未消费的记录，测试通过 `observer.spout.get_queue().get()` 同步取出，不启动线程。
 - 图结束时的终态快照依赖传入的 `metrics_view`；`FakeMetricsView` 默认返回空字典，因此断言 `first.snapshot == {}`。
 - 相关实现见 `src/celestialflow/reporter/core_push.py`，语义说明见 `docs/zh-CN/src/reporter/core_push.md`。

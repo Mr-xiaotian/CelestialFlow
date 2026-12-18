@@ -1,6 +1,6 @@
 # src/celestialflow/__init__.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 简介
 
@@ -57,15 +57,26 @@
 
 ---
 
-### observer — 可观测性
+### display — 控制台展示
 
-提供观察者模式支持，用于监控任务执行过程。包根只导出观察者协议与集线器、控制台观察者；指标观察者 `MetricsObserver` 需从 `celestialflow.observer` 导入。
+提供面向使用者的展示类观察者，用于在控制台输出执行进度。包根从 `celestialflow.display` 导入 `PrintObserver`。
 
 | 导出符号 | 说明 |
 |----------|------|
-| `Observer` | 观察者基类，只定义统一入口 `on_event(event: Event)` 与 `handle_exception()`；所有事件类型通过 `Event` 子类区分 |
+| `PrintObserver` | 基于 print 的控制台进度观察者，位于 `celestialflow.display`，构造时需传入名称前缀；内部使用 `Lock` 保护计数器读写，线程安全 |
+
+> `PrintObserver` 已不再由 `celestialflow.observer` 导出，应通过 `from celestialflow import PrintObserver` 或 `from celestialflow.display import PrintObserver` 使用。
+
+---
+
+### observer — 可观测性
+
+提供观察者模式支持，用于监控任务执行过程。包根只导出观察者协议与集线器；指标观察者 `MetricsObserver` 与全部事件类型需从 `celestialflow.observer` 导入。
+
+| 导出符号 | 说明 |
+|----------|------|
+| `Observer` | 观察者基类，定义统一入口 `on_event(event: Event)`、异常处理 `handle_exception()` 以及 `start()` / `stop()` 生命周期钩子；所有事件类型通过 `Event` 子类区分 |
 | `ObserverHub` | 观察者集线器，将事件广播给一组子观察者 |
-| `PrintObserver` | 基于 print 的控制台进度观察者，构造时需传入名称前缀；计数器线程安全 |
 
 ---
 
@@ -291,8 +302,12 @@ graph TD
         S["TaskExecutor<br/>TaskSplitter<br/>TaskRouter"]
     end
 
+    subgraph display
+        D["PrintObserver"]
+    end
+
     subgraph observer
-        O["Observer<br/>ObserverHub<br/>PrintObserver"]
+        O["Observer<br/>ObserverHub"]
     end
 
     subgraph benchmark
@@ -314,6 +329,7 @@ graph TD
     Init --> F
     Init --> G
     Init --> S
+    Init --> D
     Init --> O
     Init --> U
     Init --> P
@@ -321,11 +337,11 @@ graph TD
     Init --> R
 ```
 
-> 依赖方向说明：`ReportConfig` 来自 `celestialflow.runtime` 的再导出；`benchmark_*`、`format_table`、`TerminationSignal`、`load_tasks_grouped_by_node` 则是包根按文件直接导入，不经过对应子包的 `__init__.py`。`benchmark` 位于依赖链顶层，不会被其他子模块导入。`assembly` 与 `reporter` 不被包根导入，因此不出现在上图；它们由 `graph` / `node` 的运行入口在内部使用。
+> 依赖方向说明：`ReportConfig` 来自 `celestialflow.runtime` 的再导出，`PrintObserver` 来自 `celestialflow.display` 的再导出；`benchmark_*`、`format_table`、`TerminationSignal`、`load_tasks_grouped_by_node` 则是包根按文件直接导入，不经过对应子包的 `__init__.py`。`benchmark` 位于依赖链顶层，不会被其他子模块导入。`assembly` 与 `reporter` 不被包根导入，因此不出现在上图；它们由 `graph` / `node` 的运行入口在内部使用。
 
 ## 注意事项
 
 - **包根只导出公开 API**：`__all__` 中不包含 `MetricsObserver`、`DEFAULT_REPORT_URL`、`TaskEnvelope` 等符号，它们请从对应子包导入（如 `from celestialflow.observer import MetricsObserver`）。
 - **一次性对象**：`TaskGraph` / `TaskExecutor` 的 `run()` / `run_async()` 均为一次性调用，重复执行需重建实例；这也正是 `celestialflow.benchmark` 需要克隆工具的原因。
 - **运行入口参数**：`TaskGraph.run()` / `run_async()` 签名为 `(init_tasks_dict, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL, report=None)`；`TaskExecutor.run()` / `run_async()` 签名为 `(task_source, *, if_put_signal=True, log_level=DEFAULT_LOG_LEVEL, interval=DEFAULT_TICK_INTERVAL)`，不支持 `report`。
-- **没有内置状态快照方法**：`TaskGraph` 不提供 `get_status_snapshot()`；运行期统计请通过 `add_observer()` 注册 `MetricsObserver`，结构信息用 `get_nodes()` / `get_edges()` / `get_node_meta()` 获取。
+- **没有内置状态快照方法**：`TaskGraph` 不提供 `get_status_snapshot()`；运行期指标可通过 `TaskGraph.get_metrics()` / 节点实例的 `get_metrics()` 读取只读视图（尚未开始运行时返回 `None`），也可通过 `add_observer()` 注册 `MetricsObserver` 后调用 `get_graph_metrics()`；结构信息用 `get_nodes()` / `get_edges()` / `get_node_meta()` 获取。

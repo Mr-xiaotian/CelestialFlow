@@ -1,6 +1,6 @@
 # src/celestialflow/graph/util_order_graph.py
 
-> 📅 最后更新日期: 2026/10/30
+> 📅 最后更新日期: 2026/12/18
 
 `graph/util_order_graph.py` 提供最小图结构 `OrderGraph`，以及围绕它的一组基础图算法。
 
@@ -31,7 +31,6 @@
 | `out_edges` | `-> dict[str, list[str]]` | 出边邻接表**引用视图**（与内部存储共享，调用方不应修改） |
 | `in_edges` | `-> dict[str, list[str]]` | 入边邻接表**引用视图**（与内部存储共享，调用方不应修改） |
 | `successors` | `(name: str) -> tuple[str, ...]` | 按插入顺序返回后继；未知节点返回空元组 |
-| `predecessors` | `(name: str) -> tuple[str, ...]` | 按插入顺序返回前驱；未知节点返回空元组 |
 
 ### 图算法
 
@@ -109,7 +108,6 @@ graph.add_edge("C", "D")
 
 print(graph.nodes)  # ['A', 'B', 'C', 'D']
 print(graph.successors("A"))  # ('B', 'C')
-print(graph.predecessors("D"))  # ('B', 'C')
 print(is_dag(graph))  # True
 print(topo_sort(graph))  # ['A', 'B', 'C', 'D']
 print(graph)  # OrderGraph(nodes=4, edges=4)

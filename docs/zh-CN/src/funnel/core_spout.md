@@ -1,6 +1,6 @@
 # src/celestialflow/funnel/core_spout.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 `BaseSpout` 是所有出口类的基类，提供后台线程监听队列并处理记录的通用功能。
 
@@ -60,7 +60,7 @@ def get_pending_count(self) -> int:
     """读取当前仍未处理完成的记录数量。"""
 ```
 
-`get_pending_count()` 包含"已出队但仍在处理"的记录，因为计数在 `_handle_record()` 完成后才递减。
+`get_pending_count()` 包含"已出队但仍在处理"的记录，因为计数在 `handle_record()` 完成后才递减。
 
 ## 可重写方法
 
@@ -70,9 +70,9 @@ def _before_start(self) -> None:
     return None
 
 
-def _handle_record(self, _record: Any) -> None:
+def handle_record(self, _record: Any) -> None:
     """处理单条记录（子类必须覆写，否则抛出 CelestialFlowError）。"""
-    raise CelestialFlowError("_handle_record must be implemented by subclasses")
+    raise CelestialFlowError("handle_record must be implemented by subclasses")
 
 
 def _after_stop(self) -> None:
@@ -84,14 +84,14 @@ def _after_stop(self) -> None:
 
 ```python
 def _spout(self) -> None:
-    """后台线程主循环，持续从队列拉取记录并调用 _handle_record，收到终止信号时退出。"""
+    """后台线程主循环，持续从队列拉取记录并调用 handle_record，收到终止信号时退出。"""
     while True:
         record = self._queue.get()  # 阻塞等待，无超时
         if isinstance(record, TerminationSignal):
             break
 
         try:
-            self._handle_record(record)
+            self.handle_record(record)
         except Exception:
             # 单条记录处理失败不致死线程，打印 traceback 后继续
             traceback.print_exc()
@@ -111,7 +111,7 @@ stateDiagram-v2
         ThreadCreated --> Running: _spout() 循环开始
     }
     Starting --> Running
-    Running --> Running: _handle_record()
+    Running --> Running: handle_record()
     Running --> Running: start()（线程已存活，直接返回）
     Running --> Stopping: stop()
     state Stopping {
@@ -138,7 +138,7 @@ class CollectSpout(BaseSpout):
         super().__init__()
         self.collected: list[str] = []
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         """处理单条记录，子类必须重写此方法"""
         self.collected.append(str(record))
 
@@ -175,7 +175,7 @@ class FileWriterSpout(BaseSpout):
         self.fh = open(self.filepath, "w", encoding="utf-8")
         print(f"文件已打开: {self.filepath}")
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         """写入文件"""
         line = f"{record}\n"
         self.fh.write(line)
@@ -206,7 +206,7 @@ class CounterSpout(BaseSpout):
         super().__init__()
         self.count = 0
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         self.count += 1
 
 

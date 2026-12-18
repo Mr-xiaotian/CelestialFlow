@@ -1,6 +1,6 @@
 # demo/demo_observer.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -42,21 +42,21 @@ observer 一览：
 | observer | 来源 | 作用 |
 |----------|------|------|
 | `TaskProgress` | 本文件本地定义 | 用 `tqdm` 展示执行进度，适合命令行交互场景 |
-| `PrintObserver` | `celestialflow` 内置（`celestialflow.observer.core_print`） | 在 `on_event` 中输出各事件计数，构造参数 `name` 作为输出前缀 |
+| `PrintObserver` | `celestialflow` 内置（`celestialflow.display.core_print`） | 在 `on_event` 中输出各事件计数，构造参数 `name` 作为输出前缀 |
 
 `PrintObserver` 只实现统一的 `on_event(event)`，用 `match event` 按事件类型维护计数并打印（`name` 为构造时传入的前缀）：
 
 | 事件 | 输出 / 作用 |
 |------|------|
 | `NodeStartEvent` | 打印 `[{name}] start total={total}` |
+| `NodeEndEvent` | 打印 `[{name}] finish total=..., skipped=..., succeeded=..., failed=...` |
 | `TaskInputEvent` | 累加 `total` 并打印 `[{name}] total={total}(+1)` |
+| `TaskSkipEvent` | 累加跳过数并打印 `[{name}] skipped={n}(+1), total={total}` |
 | `TaskSuccessEvent` | 累加成功数并打印 `[{name}] succeeded={n}(+1), total={total}` |
 | `TaskFailEvent` | 累加失败数并打印 `[{name}] failed={n}(+1), total={total}` |
-| `TaskSkipEvent` | 累加跳过数并打印 `[{name}] skipped={n}(+1), total={total}` |
-| `NodeEndEvent` | 打印 `[{name}] finish total=..., skipped=..., succeeded=..., failed=...` |
 
 `TaskRetryEvent`、终止信号事件与图事件不在上述分支中，会由 `match` 的兜底分支忽略。
-`Observer` 基类当前只提供 `on_event` 与 `handle_exception`，不再有逐个事件回调。
+`Observer` 基类只提供 `on_event`、`start`、`stop` 与 `handle_exception`，不再有逐个事件回调。
 
 ## 可能出现的问题
 
@@ -110,7 +110,7 @@ test_task = list(range(25, 32)) + [0, 27, None, 0, ""]
 这样更容易让 `TaskFailEvent` / `TaskSkipEvent` 触发；但要注意：
 
 - `TaskProgress` 的 `on_event` 只 `match` `NodeStartEvent` / `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskSkipEvent` / `NodeEndEvent`，不处理 `TaskRetryEvent`。
-- `PrintObserver` 的 `on_event` 同样只处理 `NodeStartEvent` / `NodeEndEvent` / `TaskInputEvent` / `TaskSuccessEvent` / `TaskFailEvent` / `TaskSkipEvent`，其兜底分支会忽略 `TaskRetryEvent`。`Observer` 基类本身也只提供 `on_event` 与 `handle_exception`，因此本 demo 的两个 observer 都不会对重试事件产生输出。
+- `PrintObserver` 的 `on_event` 同样只处理 `NodeStartEvent` / `NodeEndEvent` / `TaskInputEvent` / `TaskSkipEvent` / `TaskSuccessEvent` / `TaskFailEvent`，其兜底分支会忽略 `TaskRetryEvent`。`Observer` 基类本身也只提供 `on_event`、`start`、`stop` 与 `handle_exception`，因此本 demo 的两个 observer 都不会对重试事件产生输出。
 
 ## 依赖
 

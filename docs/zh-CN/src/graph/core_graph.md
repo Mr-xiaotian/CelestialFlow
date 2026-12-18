@@ -1,6 +1,6 @@
 # src/celestialflow/graph/core_graph.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `TaskGraph` 是 CelestialFlow 的核心调度器，负责管理一组任务节点（`BaseTaskNode` 派生对象，公共 API 包括 `TaskExecutor`、`TaskSplitter`、`TaskRouter`）的依赖关系、执行流程与生命周期。
 
@@ -15,7 +15,7 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `observers` | `ObserverHub` | 图级观察者 hub；`add_observer()` 注册，`_inject_observers()` 注入每个节点 |
-| `tickers` | `TickHub` | 图级节拍 hub；`add_ticker()` 注册，`_inject_tickers()` 收纳每个节点的 hub |
+| `_tickers` | `TickHub` | 图级节拍 hub；`add_ticker()` 注册，`inject_tickers()` 收纳每个节点的 hub |
 | `ctree_client` | `EventClient` | 图级共享事件客户端，`set_ctree()` 设置并下发给节点 |
 
 图分析结果全部为**私有字段**，只能通过公开方法访问：
@@ -66,7 +66,7 @@ class TaskGraph:
   - `thread`: 线程并发执行，每个节点在独立线程中启动
   - `async`: 异步并发执行，需要在已运行事件循环的上下文中调用（见 [`start_async`](#start_async)）
 
-`__init__` 依次调用 `_set_name`、`set_graph_mode`、`set_ctree(LocalEventClient())` 与 `_init_state()`。
+`__init__` 依次调用 `_init_state()`、设置 `self.name`、`set_graph_mode()` 与 `set_ctree(LocalEventClient())`。
 
 ## 图构建
 
@@ -105,13 +105,6 @@ def connect(
 连接完成后同样把 `_analysis_dirty` 置为 `True`。
 
 ## 配置方法
-
-### _set_name
-
-```python
-def _set_name(self, name: str) -> None:
-    """设置任务图名称。"""
-```
 
 ### set_graph_mode
 
@@ -196,10 +189,10 @@ def get_tickers(self) -> TickHub:
     """返回图级节拍 hub；运行期包含图级 ticker 与每个节点的 hub。"""
 ```
 
-### _inject_tickers
+### inject_tickers
 
 ```python
-def _inject_tickers(self) -> None:
+def inject_tickers(self) -> None:
     """
     将每个节点的节拍 hub 收进图级 hub。
 
@@ -208,7 +201,7 @@ def _inject_tickers(self) -> None:
     """
 ```
 
-`TaskGraph` 自身**不持有时钟**。它只持有一棵节拍树（`tickers` 为根，节点 hub 为枝），时间源由装配层的 `TickClock` 在 `run()` / `run_async()` 上下文中创建并驱动。`run()` / `run_async()` 会在灌入初始任务前调用 `_inject_tickers()`，因此节点在启动时就已接入图级节拍。
+`TaskGraph` 自身**不持有时钟**。它只持有一棵节拍树（`_tickers` 为根，节点 hub 为枝），时间源由装配层的 `TickClock` 在 `run()` / `run_async()` 上下文中创建并驱动。`run()` / `run_async()` 会在灌入初始任务前调用 `inject_tickers()`，因此节点在启动时就已接入图级节拍。
 
 ```python
 from celestialflow import TaskGraph, Ticker, TickEvent
@@ -285,7 +278,7 @@ def run(
     运行任务图。流程：
     1. 调用 _build_analysis() 构建（或复用）图分析缓存
     2. 调用 _inject_observers() 注入图级观察者 hub
-    3. 调用 _inject_tickers() 把节点节拍 hub 收进图级 hub
+    3. 调用 inject_tickers() 把节点节拍 hub 收进图级 hub
     4. 在 _run_resources(...) 上下文中：
        a. inject_tasks(init_tasks_dict) 注入初始任务
        b. if_put_signal=True 时 inject_terminations(self._source_names) 向源节点注入终止信号
@@ -324,7 +317,7 @@ graph.run(
 
 运行期的观察者注入、`metrics` / `lifecycle` / `log` 观察者的创建与启停，以及节拍时钟的驱动，统一由 `_run_resources()` 选中的上下文管理：
 
-- `report=None`：调用 `run_local_resources()`，注册 `MetricsObserver` / `LifecycleObserver` / `LogObserver`，并用 `TickClock(interval, self.tickers)` 驱动图级节拍 hub。
+- `report=None`：调用 `run_local_resources()`，注册 `MetricsObserver` / `LifecycleObserver` / `LogObserver`，并用 `TickClock(interval, self._tickers)` 驱动图级节拍 hub。
 - `report=ReportConfig(...)`：调用 `run_reporting_resources()`，在此基础上额外创建 `PushObserver`，并把 `SnapshotTicker`（按拍推送状态快照）与 `InjectionTicker`（按拍从远端拉取注入任务）注册进图级节拍 hub。
 
 收尾顺序固定为 `clock.stop()` → `tickers.stop()` → `observers.stop()`，保证推送通道关闭前不会再有快照入队。
@@ -411,7 +404,7 @@ def start(self) -> None:
     """
 ```
 
-`start()` 先记录 `start_perf = time.perf_counter()`，再调用 `_prepare_start()`，最后在 `finally` 中调用 `_finish_start(start_perf)`。
+`start()` 先记录 `start_perf = time.perf_counter()`，再调用 `prepare_start()`，最后在 `finally` 中调用 `finish_start(start_perf)`。
 
 ### start_async
 
@@ -425,28 +418,26 @@ async def start_async(self) -> None:
     """
 ```
 
-### _prepare_start / _finish_start
+### prepare_start / finish_start
 
 ```python
-def _prepare_start(self) -> None:
+def prepare_start(self) -> None:
     """
-    启动前准备：图分析、必要警告与运行时资源启动。
-
-    本方法会创建线程与文件句柄等运行时资源，调用方应保证在 finally 中
-    执行 _finish_start() 完成收尾。
+    启动前准备：投递 GraphStartEvent。调用方应保证在 finally 中
+    执行 finish_start() 完成收尾。
     """
 
 
-def _finish_start(self, start_perf: float) -> list[Exception]:
+def finish_start(self, start_perf: float) -> list[Exception]:
     """
     启动后收尾：遍历所有节点调用 drain_task_queue() 收集未消费任务，
     投递 GraphEndEvent，清理线程引用，返回收集到的异常列表。
     """
 ```
 
-`_prepare_start()` 通过 `observers.on_event()` 投递的 `GraphStartEvent` 字段：`graph`、`graph_mode`、`start_time`（`time.time()`）、`is_dag`（`self.is_dag()`）、`nodes`、`edges`、`source_nodes`、`node_meta`。事件中**不包含** `class_name`；节点类名只在 `node_meta` 的每一项里出现。`start_time` 在真正开始执行时才取 `time.time()`，`TaskGraph` 不再维护 `self.start_time` 实例字段。
+`prepare_start()` 通过 `observers.on_event()` 投递的 `GraphStartEvent` 字段：`graph`、`graph_mode`、`is_dag`（`self.is_dag()`）、`nodes`、`edges`、`source_nodes`、`node_meta`、`timestamp`（`time.time()`）。事件中**不包含** `class_name`；节点类名只在 `node_meta` 的每一项里出现。`timestamp` 在真正开始执行时才取 `time.time()`，`TaskGraph` 不再维护 `self.start_time` 实例字段。
 
-`_finish_start()` 中 `elapsed` 由 `time.perf_counter() - start_perf` 计算，结束后清空 `self.threads`。
+`finish_start()` 中 `elapsed` 由 `time.perf_counter() - start_perf` 计算，结束后清空 `self._threads`。
 
 `lifecycle` / `log` 观察者与节拍时钟的启停由外层 `_run_resources()` 上下文统一管理，本方法只负责图对象自身的收尾逻辑。
 
@@ -465,7 +456,7 @@ async def _execute_nodes_async(self) -> None:
     """全图并发执行（asyncio.gather）。"""
 ```
 
-`_execute_nodes_serial()` 直接读取 `_layers_dict`，依赖 `start()` 之前 `_build_analysis()` 已经完成计算（`_prepare_start()` 中的 `is_dag()` 调用即会触发）。
+`_execute_nodes_serial()` 直接读取 `_layers_dict`，依赖 `start()` 之前 `_build_analysis()` 已经完成计算（`prepare_start()` 中的 `is_dag()` 调用即会触发）。
 
 ### _execute_node / _execute_node_async
 
@@ -497,6 +488,7 @@ async def _execute_node_async(self, node: AnyTaskNode) -> None:
 | `get_order_graph()` | `OrderGraph` | 内部有序有向图实例 |
 | `get_observers()` | `ObserverHub` | 图级观察者 hub |
 | `get_tickers()` | `TickHub` | 图级节拍 hub（运行期含节点 hub） |
+| `get_metrics()` | `MetricsView \| None` | 图级指标只读视图；尚未开始运行时返回 `None` |
 
 ```python
 from celestialflow import TaskExecutor, TaskGraph
@@ -513,6 +505,20 @@ print(graph.get_layers())  # {0: ['A'], 1: ['B']}
 ```
 
 > 语义细节：`get_source_nodes()` 返回的是「每个源 SCC 的一个代表节点」（由 `util_order_graph.source_nodes()` 得到），因此含环图不会返回环上的全部节点；`get_layers()` 中同一 SCC 内的节点共享同一层级。三者返回的 `list` / `dict` 都是缓存对象本身，调用方应只读。
+
+### get_metrics
+
+```python
+def get_metrics(self) -> MetricsView | None:
+    """
+    获取图级指标只读视图。
+
+    图开始运行后，装配层会在图级 hub 注册指标观察者并汇总所有节点的事件；
+    运行期间与运行结束后都可读取，尚未开始运行时返回 None。
+    """
+```
+
+返回值通过 `self.observers.find(MetricsObserver)` 取得；`MetricsView` 提供 `get_node_metrics(node)` 与 `get_graph_metrics()` 两个只读入口（见 `runtime/util_types.md`）。
 
 ### 注入接口
 
@@ -552,12 +558,12 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
 
 ### 图级事件（观察者）
 
-`TaskGraph` 在 `_prepare_start()` / `_finish_start()` 阶段通过 `observers.on_event(...)` 向观察者 hub 投递 `GraphStartEvent` 与 `GraphEndEvent`。图分析信息（图名、模式、启动时间、`is_dag`、节点/边/源节点列表、节点元信息等）在启动事件中一次性上报；运行时监控建议通过 `add_observer()` 注册图级观察者完成，而非依赖单个节点轮询。
+`TaskGraph` 在 `prepare_start()` / `finish_start()` 阶段通过 `observers.on_event(...)` 向观察者 hub 投递 `GraphStartEvent` 与 `GraphEndEvent`。图分析信息（图名、模式、启动时间、`is_dag`、节点/边/源节点列表、节点元信息等）在启动事件中一次性上报；运行时监控建议通过 `add_observer()` 注册图级观察者完成，而非依赖单个节点轮询。
 
 | 事件 | 字段 |
 |------|------|
-| `GraphStartEvent` | `graph`、`graph_mode`、`start_time`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta` |
-| `GraphEndEvent` | `graph`、`end_time`、`elapsed` |
+| `GraphStartEvent` | `graph`、`graph_mode`、`is_dag`、`nodes`、`edges`、`source_nodes`、`node_meta`、`timestamp` |
+| `GraphEndEvent` | `graph`、`elapsed`、`timestamp` |
 
 ## 生命周期图
 
@@ -565,18 +571,18 @@ def inject_terminations(self, nodes: Sequence[str]) -> None:
 flowchart TD
     INIT[__init__] --> INIT_STATE[_init_state]
     INIT_STATE --> BUILD[set_nodes + connect]
-    BUILD --> PREPARE[_prepare_start<br/>投递 GraphStartEvent]
+    BUILD --> PREPARE[prepare_start<br/>投递 GraphStartEvent]
     PREPARE --> START[start / start_async]
     START -->|serial| SER[_execute_nodes_serial]
     START -->|thread| THR[_execute_nodes_thread]
     START -->|async| ASY[_execute_nodes_async]
-    SER --> FINISH[_finish_start]
+    SER --> FINISH[finish_start]
     THR --> FINISH
     ASY --> FINISH
     FINISH -->|drain_task_queue| DRAIN[收集未消费任务]
     DRAIN --> END[图执行完成]
 
-    RUN[run / run_async] -->|_build_analysis<br/>_inject_observers<br/>_inject_tickers| RES[_run_resources<br/>→ run_local_resources / run_reporting_resources]
+    RUN[run / run_async] -->|_build_analysis<br/>_inject_observers<br/>inject_tickers| RES[_run_resources<br/>→ run_local_resources / run_reporting_resources]
     RES -->|inject_tasks| PUT[node.put_task]
     RES -->|inject_terminations| SIGNAL[源节点终止信号]
     RES -->|TickClock 驱动| TICK[图级 TickHub<br/>含节点 hub]
@@ -681,6 +687,6 @@ graph.run(
 
 ## 未消费任务处理
 
-`_finish_start()` 中通过遍历 `node_dict` 调用每个节点的 `drain_task_queue()` 收集所有剩余任务，
+`finish_start()` 中通过遍历 `node_dict` 调用每个节点的 `drain_task_queue()` 收集所有剩余任务，
 将其标记为 `UnconsumedError` 并通过持久化层（lifecycle / log）按日期组织的 sqlite
 持久化文件中记录失败信息。

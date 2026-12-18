@@ -1,6 +1,6 @@
 # src/celestialflow/benchmark/__init__.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 CelestialFlow 的基准测试与克隆工具模块，提供执行器 / 任务图的克隆（clone）与基准测试（benchmark）能力。
 
@@ -100,9 +100,9 @@ graph TD
 
 ## 注意事项
 
-- **克隆机制**：所有克隆操作通过构造新实例并复制关键参数实现，原对象与克隆对象完全独立。
+- **克隆机制**：所有克隆操作通过构造新实例并复制关键参数实现，原对象与克隆对象在节点状态层面相互独立。
 - **状态隔离**：基准测试中每次运行都使用克隆对象，避免状态污染影响测试结果。
-- **克隆保真度**：`clone_node` 复制 `name` / `func` / `execution_mode` / `max_workers` / `max_retries` / `max_queue_size` / `max_info` / `skip_func` 与 `retry_exceptions`；已注册的观察者、运行期队列、图级 ticker 与统计结果不会随克隆传递。
+- **克隆保真度**：`clone_node` 复制 `name` / `func` / `execution_mode` / `max_workers` / `max_retries` / `max_queue_size` / `max_info` / `skip_func` / `delay_func` 与 `retry_exceptions`；已注册的观察者、运行期队列、节点级与图级 ticker 与统计结果不会随克隆传递。
 - **函数引用**：克隆只复制函数 / 可调用对象引用，不深拷贝函数本身。
 - **事件客户端**：`clone_graph` 通过 `clone_event_client()` 处理事件客户端；`LocalEventClient` 会得到新的独立实例，其他实现暂时共享同一实例。
 - **异步要求**：`benchmark_executor` 和 `benchmark_graph` 均为异步函数，需要 `await` 或 `asyncio.run()` 调用。

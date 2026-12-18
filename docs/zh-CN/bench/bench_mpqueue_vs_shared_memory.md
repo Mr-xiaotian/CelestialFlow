@@ -1,6 +1,6 @@
 # bench/bench_mpqueue_vs_shared_memory.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 ## 目标
 
@@ -17,7 +17,7 @@
 | SPMC | 1 | 4 | 单生产者多消费者 |
 
 - **规模**：`COUNT = 100_000`，`REPEAT = 3`
-- **负载**：两种机制传输的都是 **bytes payload**（`int` 模式为 `struct.pack("<Q", i)`，其余模式为 UTF-8 字符串字节），避免把 pickle 开销混入对比
+- **负载**：两种机制传输的都是 **bytes payload**（`int` 模式为 `struct.pack("<Q", i)`，其余模式为 UTF-8 字符串字节）；`MPQueue` 仍需对 bytes 做 pickle，而 SharedMemory ring 直接读写原始字节，不经过序列化
 - **SharedMemory 配置**：`SLOT_COUNT = 1024`，每个 slot 大小 = 4B 长度前缀 + `payload_max_bytes(mode)`（`int` 8 / `small` 32 / `medium` 160 / `large` 4200）
 - **同步原语**：`Lock`（保护读写索引）、`Semaphore`（空/满槽位计数）
 - **校验**：按拓扑把 `COUNT` 均分给生产者与消费者，比较汇总后的 `consumed` 与 `checksum`（`int` 为等差数列求和，其余为 payload 长度之和），不一致抛 `RuntimeError`

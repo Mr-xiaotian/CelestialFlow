@@ -1,6 +1,6 @@
 # src/celestialflow/funnel/core_inlet.py
 
-> 📅 最后更新日期: 2026/11/13
+> 📅 最后更新日期: 2026/12/18
 
 `BaseInlet` 是所有入口类（Inlet）的基类，负责将记录通过队列发送到对应的 `BaseSpout`。
 
@@ -101,7 +101,7 @@ class MySpout(BaseSpout):
         super().__init__()
         self.received = []
 
-    def _handle_record(self, record):
+    def handle_record(self, record):
         self.received.append(record)
 
 

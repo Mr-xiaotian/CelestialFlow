@@ -1,6 +1,6 @@
 # src/celestialflow/node/core_nodes.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `core_nodes.py` 提供了 CelestialFlow 对外暴露的三个具体节点类：
 
@@ -8,21 +8,21 @@
 - `TaskSplitter` — 1→N 拆分器
 - `TaskRouter` — 条件路由器
 
-> 三个类**都没有定义自己的 `__init__`**，直接复用 `BaseTaskNode.__init__`。它们各自覆写 `process_task_success` 以提供"执行 / 拆分 / 路由"三种语义。
+> 三个类**都没有定义自己的 `__init__`**，直接复用 `BaseTaskNode.__init__`。它们各自覆写 `on_task_success` 以提供"执行 / 拆分 / 路由"三种语义。
 
 ```mermaid
 classDiagram
     class BaseTaskNode {
-        +process_task_success()*
+        +on_task_success()*
     }
     class TaskExecutor {
-        +process_task_success(envelope, result, start_perf)
+        +on_task_success(envelope, result, start_perf)
     }
     class TaskSplitter {
-        +process_task_success(envelope, result, start_perf)
+        +on_task_success(envelope, result, start_perf)
     }
     class TaskRouter {
-        +process_task_success(envelope, result, start_perf)
+        +on_task_success(envelope, result, start_perf)
     }
 
     BaseTaskNode <|-- TaskExecutor
@@ -48,6 +48,7 @@ def __init__(
     max_queue_size: int = 0,
     max_info: int = 50,
     skip_func: Callable[[T], bool] | None = None,
+    delay_func: Callable[[int], float] | None = None,
 ): ...
 ```
 
@@ -65,13 +66,13 @@ def __init__(
 
 ### 关键覆写
 
-`process_task_success(envelope, result, start_perf)` →
+`on_task_success(envelope, result, start_perf)` →
 
 1. 取 `task = envelope.get_task()`、`task_id = envelope.get_id()`；
 2. `ctree_client.emit(CTreeEvent.TASK_SUCCESS, parents=[task_id])` 拿到 `result_id`；
 3. 计算 `elapsed = time.perf_counter() - start_perf`；
-4. `observers.on_event(TaskSuccessEvent(node, task, task_repr, result, result_repr, elapsed, task_id, success_id))` 广播成功事件；
-5. 对每个下游目标 (`self.yield_queue.get_target_names()`)：发出 `TASK_INPUT` 事件拿到 `downstream_input_id`，广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`），并 `yield_queue.put_target(target_name, TaskEnvelope(task=result, id=downstream_input_id))`。
+4. `observers.on_event(TaskSuccessEvent(node, task, task_repr, result, result_repr, elapsed, task_id, success_id, timestamp))` 广播成功事件；
+5. 对每个下游目标 (`self.yield_queue.get_target_names()`)：发出 `TASK_INPUT` 事件拿到 `downstream_input_id`，广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`、`timestamp=time.time()`），并 `yield_queue.put_target(target_name, TaskEnvelope(task=result, id=downstream_input_id))`。
 
 ### 示例
 
@@ -99,12 +100,12 @@ for task, result in executor.get_success_pairs():
 
 ### 关键覆写
 
-`process_task_success(envelope, result, start_perf)` →
+`on_task_success(envelope, result, start_perf)` →
 
 1. `result_list = list(result)` 物化结果（支持生成器）；
 2. `ctree_client.emit(CTreeEvent.TASK_SUCCESS, parents=[task_id])` 拿到 `result_id`；
-3. `observers.on_event(TaskSuccessEvent(..., result=result_list, result_repr=...)` 广播成功事件（`result` 物化为列表）；
-4. 对每个下游目标与每个 `item in result_list`：发出 `TASK_INPUT` 事件、广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`）、并 `yield_queue.put_target(target_name, TaskEnvelope(item, downstream_input_id))`。
+3. `observers.on_event(TaskSuccessEvent(..., result=result_list, result_repr=..., timestamp=time.time()))` 广播成功事件（`result` 物化为列表）；
+4. 对每个下游目标与每个 `item in result_list`：发出 `TASK_INPUT` 事件、广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`、`timestamp=time.time()`）、并 `yield_queue.put_target(target_name, TaskEnvelope(item, downstream_input_id))`。
 
 > 空可迭代对象会合法地产生 0 个子任务（不会抛异常）；生成器输入会被 `list()` 完整物化后再分发。
 
@@ -145,12 +146,12 @@ graph.run({"Splitter": [["a", "b", "c"]]})
 
 ### 关键覆写
 
-`process_task_success(envelope, result, start_perf)` →
+`on_task_success(envelope, result, start_perf)` →
 
 1. 校验 `result` 中的每个目标名是否已在 `self.yield_queue.get_target_names()` 中注册；若存在未注册目标，抛 `InvalidOptionError("Unknown target", unknown[0], known_targets)`；
 2. `ctree_client.emit(CTreeEvent.TASK_SUCCESS, parents=[task_id])` 拿到 `result_id`；
-3. `observers.on_event(TaskSuccessEvent(..., result=result, result_repr=...)` 广播成功事件；
-4. 对 `result.items()` 中每个 `(target, yie)`：发出 `TASK_INPUT` 事件、广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`）、并 `yield_queue.put_target(target, TaskEnvelope(yie, downstream_input_id))`——下游收到的是**该目标对应的载荷** `yie`，而不是路由器的输入任务。
+3. `observers.on_event(TaskSuccessEvent(..., result=result, result_repr=..., timestamp=time.time()))` 广播成功事件；
+4. 对 `result.items()` 中每个 `(target, yie)`：发出 `TASK_INPUT` 事件、广播 `TaskInputEvent`（`parent_ids=(result_id,)`、`from_node=self.get_name()`、`timestamp=time.time()`）、并 `yield_queue.put_target(target, TaskEnvelope(yie, downstream_input_id))`——下游收到的是**该目标对应的载荷** `yie`，而不是路由器的输入任务。
 
 ### 示例
 
@@ -179,13 +180,13 @@ graph.run({router.get_name(): ["hi", "hello world", "ok"]})
 
 | 异常 | 触发场景 |
 |------|---------|
-| `InvalidOptionError` | `TaskRouter.process_task_success` 中 `result` 含未通过 `connect_to` 绑定的目标名 |
+| `InvalidOptionError` | `TaskRouter.on_task_success` 中 `result` 含未通过 `connect_to` 绑定的目标名 |
 | `ConfigurationError` | 继承自 `BaseTaskNode`：`async` 但 `func` 非协程；`func` / `skip_func` 参数数量 ≠ 1 等 |
-| `CallableParameterKindError` | 继承自 `BaseTaskNode._set_func` / `set_skip_func` 的签名校验 |
+| `CallableParameterKindError` | 继承自 `BaseTaskNode._set_func` / `set_skip_func` / `set_delay_func` 的签名校验 |
 
 ## 注意事项
 
-1. **直接父类是 `BaseTaskNode`**：`TaskSplitter` / `TaskRouter` **不是** `TaskExecutor` 的子类。它们各自负责不同的 `process_task_success` 语义。
+1. **直接父类是 `BaseTaskNode`**：`TaskSplitter` / `TaskRouter` **不是** `TaskExecutor` 的子类。它们各自负责不同的 `on_task_success` 语义。
 2. **`func` 必填**：由于没有自定义 `__init__`，三个类都必须提供 `func`；默认 `execution_mode="serial"`、`max_retries=1`。
 3. **路由器目标必须预先绑定**：`func` 返回的目标字符串必须出现在 `self.yield_queue.get_target_names()` 中（即至少通过 `graph.connect` / `connect_to` 注册过）；否则抛 `InvalidOptionError`。
 4. **路由器各目标收到各自载荷**：一次路由可返回多个目标，每个下游只收到对应 key 的 value。

@@ -1,6 +1,6 @@
 # tests/ 测试总览
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 说明
 
@@ -16,7 +16,7 @@
 2. `runtime/`：理解基础类型、队列、异常和调度原语的覆盖范围
 3. `graph/`：理解图结构、任务拓扑的核心测试
 4. `node/`、`funnel/`：执行调度、派发与管道相关测试
-5. `observer/`、`persist/`、`reporter/`、`ticker/`：观测、持久化、远程上报与节拍器
+5. `observer/`、`display/`、`persist/`、`reporter/`、`ticker/`：观测事件、控制台输出、持久化、远程上报与节拍器
 6. `assembly/`：资源装配与启停顺序
 7. `benchmark/`：基准工具与克隆工具测试
 
@@ -34,6 +34,7 @@
 |------|------|
 | `assembly/test_run.md` | `run_reporting_resources` / `run_local_resources` 的资源装配、观察者与 ticker 启停顺序 |
 | `benchmark/test_benchmark.md` / `test_clone.md` | `benchmark_graph` / `benchmark_executor` 基准测试与 clone 工具测试 |
+| `display/test_print.md` | `PrintObserver` 的计数、输出格式与事件处理测试 |
 | `funnel/test_inlet.md` / `test_spout.md` | `BaseInlet.send` / `BaseSpout` 启停与幂等性相关测试 |
 | `graph/test_graph.md` 等 | `TaskGraph`、任务注入、拓扑分析与结构导出相关测试 |
 | `node/test_dispatch.md` 等 | `TaskDispatch` 重试/终止合并、`TaskExecutor` / `TaskSplitter` / `TaskRouter` 相关测试 |
@@ -53,6 +54,7 @@ uv run pytest tests/runtime -v
 uv run pytest tests/graph -v
 uv run pytest tests/node -v
 uv run pytest tests/observer -v
+uv run pytest tests/display -v
 uv run pytest tests/persist -v
 uv run pytest tests/reporter -v
 uv run pytest tests/ticker -v
@@ -77,4 +79,4 @@ uv run pytest tests -k "executor or graph or reporter" -v
 1. 一些测试依赖临时文件、sqlite、事件队列或 HTTP 上报链路，运行环境抖动可能影响执行时间，但不应影响断言结果。
 2. 当生产协议发生变化时，测试文档通常需要与 `src/`、`demo/` 一起同步更新。
 3. 如果你只想快速验证当前改动，优先运行与改动目录最接近的测试子集，而不是总是跑全量测试。
-4. 本目录的子目录（`assembly/`、`benchmark/`、`funnel/`、`graph/`、`node/`、`observer/`、`persist/`、`reporter/`、`runtime/`、`ticker/`）**均无 `__init__.py`**，因此不存在对应的 `__init__.md`。
+4. 本目录的子目录（`assembly/`、`benchmark/`、`display/`、`funnel/`、`graph/`、`node/`、`observer/`、`persist/`、`reporter/`、`runtime/`、`ticker/`）**均无 `__init__.py`**，因此不存在对应的 `__init__.md`。

@@ -1,6 +1,6 @@
 # src/celestialflow/runtime/util_errors.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 `runtime/util_errors.py` 定义了 CelestialFlow 框架中使用的完整异常类体系。
 
@@ -314,7 +314,7 @@ class UnconsumedError(CelestialFlowError):
     pass
 ```
 
-当 `TaskGraph._finish_start()` 收尾阶段遍历所有节点调用 `drain_task_queue()` 发现队列中有剩余任务时，会将其标记为 `UnconsumedError` 并通过观察者 `LifecycleObserver`（内部经 `LifecycleInlet` → `LifecycleSpout` 落盘）持久化到按日期组织的 lifecycle sqlite 数据库。
+当 `TaskGraph.finish_start()` 收尾阶段遍历所有节点调用 `drain_task_queue()` 发现队列中有剩余任务时，会将其标记为 `UnconsumedError` 并通过观察者 `LifecycleObserver`（内部经 `LifecycleInlet` → `LifecycleSpout` 落盘）持久化到按日期组织的 lifecycle sqlite 数据库。
 
 ### TerminationMergeError
 
@@ -410,7 +410,7 @@ try:
     # UnknownNodeError 在 in_queue._record_termination 验证来源时触发
     from celestialflow.runtime import TaskInQueue
 
-    in_queue = TaskInQueue(out_name="test")
+    in_queue = TaskInQueue()
     in_queue.add_source_name("known")
     in_queue._record_termination(TerminationSignal(source="unknown_source"))
 except UnknownNodeError as e:
@@ -455,7 +455,7 @@ except RemoteWorkerError as e:
 
 ## 未消费任务的处理
 
-`UnconsumedError` 主要用于标记任务未被正常消费的场景。在 `TaskGraph._finish_start()` 收尾阶段，会调用每个节点的 `drain_task_queue()`：
+`UnconsumedError` 主要用于标记任务未被正常消费的场景。在 `TaskGraph.finish_start()` 收尾阶段，会调用每个节点的 `drain_task_queue()`：
 
 1. 清空节点的任务队列，取出剩余任务。
 2. 对每个剩余任务调用 `handle_task_fail(source, UnconsumedError())`。

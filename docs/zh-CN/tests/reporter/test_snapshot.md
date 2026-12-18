@@ -1,6 +1,6 @@
 # tests/reporter/test_snapshot.py
 
-> 📅 最后更新日期: 2026/11/26
+> 📅 最后更新日期: 2026/12/18
 
 ## 作用
 
@@ -29,7 +29,7 @@
 |------|------|
 | `FakeMetricsView` | 实现 `get_node_metrics()` / `get_graph_metrics()` 的只读视图替身；`graph_calls` 记录 `get_graph_metrics()` 调用次数 |
 | `FakePushSession` | 记录 POST 的 `requests.Session` 替身，`post()` 返回固定成功响应 |
-| `make_metrics(node, *, succeeded=0)` | 构造 `NodeStatus.RUNNING` 的 `NodeMetrics`：`start_time=1.0`、`end_time=0.0`，`external_input` / `input_total` / `succeeded` / `processed` 均为 `succeeded`，失败 / 跳过 / 待处理为 `0`，上下游计数为空字典 |
+| `make_metrics(node, *, succeeded=0)` | 构造 `NodeStatus.RUNNING` 的 `NodeMetrics`：`start_time=1.0`、`end_time=0.0`，`external_input` / `input_total` / `succeeded` / `processed` 均为 `succeeded`，失败 / 跳过 / 待处理 / `running` 为 `0`，上下游计数为空字典 |
 | `make_event(seq)` | 构造固定时间字段的 `TickEvent` |
 
 ## 测试覆盖矩阵
@@ -60,7 +60,7 @@
 | `upstream_counts` | `upstream_counts` |
 | `downstream_counts` | `downstream_counts` |
 
-测试断言键集合为 `{"s1"}`，并核对 `start_time` / `end_time` / `status` / `tasks_input` / `tasks_succeeded` / `upstream_counts` / `downstream_counts`；其余字段由同一字典推导式保证。
+测试断言键集合为 `{"s1"}`，并核对 `start_time` / `end_time` / `status` / `tasks_input` / `tasks_succeeded` / `upstream_counts` / `downstream_counts`；其余字段由同一字典推导式保证。`NodeMetrics` 的 `running` 字段当前未出现在 `to_status_snapshot` 的输出中。
 
 ### 节拍触发路径
 
@@ -70,19 +70,19 @@ flowchart LR
     View --> Proj[to_status_snapshot]
     Proj --> Sink[PushObserver.push_snapshot]
     Sink --> Q[(SnapshotRecord 队列)]
-    Q --> Spout[PushSpout._handle_record]
+    Q --> Spout[PushSpout.handle_record]
     Spout --> API["POST /api/push_snapshot"]
 ```
 
 - `SnapshotTicker.on_tick` → `to_status_snapshot(metrics_view.get_graph_metrics())` → `sink.push_snapshot(snapshot)`。
-- 测试断言从 `observer._spout.get_queue()` 取出的是 `SnapshotRecord`，`record.snapshot["s1"]["tasks_succeeded"] == 2`，且 `view.graph_calls == 1`，证明一次触发只读取一次整图指标。
+- 测试断言从 `observer.spout.get_queue()` 取出的是 `SnapshotRecord`，`record.snapshot["s1"]["tasks_succeeded"] == 2`，且 `view.graph_calls == 1`，证明一次触发只读取一次整图指标。
 - `SnapshotTicker` 只做投影与入队，不进行网络 IO。
 
 ### 推送载荷
 
 - 端点：`{base_url}/api/push_snapshot`。
 - 载荷：`{"session_id": ..., "snapshot": {...}, "timestamp": time.time()}`。
-- 测试先调用 `observer.push_snapshot({"s1": {"status": 1}})` 入队，再同步取出记录交给 `PushSpout._handle_record`，断言 `payload["snapshot"] == {"s1": {"status": 1}}` 且 `payload["timestamp"] > 0`。
+- 测试先调用 `observer.push_snapshot({"s1": {"status": 1}})` 入队，再同步取出记录交给 `PushSpout.handle_record`，断言 `payload["snapshot"] == {"s1": {"status": 1}}` 且 `payload["timestamp"] > 0`。
 
 ## 运行方式
 
@@ -105,5 +105,5 @@ uv run pytest tests/reporter/test_snapshot.py -k "endpoint" -v
 - 测试不启动 `TickClock`，直接调用 `on_tick`，因此不存在时序抖动。
 - `FakeMetricsView.graph_calls` 用来确认一次触发只读取一次整图指标，避免处理器内部重复快照导致载荷不一致或额外开销。
 - `SnapshotTicker` 的第二个参数是 `SnapshotSink` 协议，测试传入 `PushObserver`；入队后通过其内部 spout 队列同步取出。
-- `spout._session` 直接赋假会话以绕过 `start()`，与 `test_push.py` 的做法一致。
+- `spout.session` 直接赋假会话以绕过 `start()`，与 `test_push.py` 的做法一致。
 - 相关实现见 `src/celestialflow/reporter/core_snapshot.py` 与 `src/celestialflow/reporter/util_snapshot.py`，语义说明见 `docs/zh-CN/src/reporter/core_snapshot.md`。
