@@ -126,7 +126,7 @@ def _make_executor(
         max_retries=max_retries,
     )
     e.set_retry_exceptions(ValueError)
-    e.ctree_client = _CtreeStub()
+    e.ctree = _CtreeStub()
     # 模拟 node.run 路径：注册单节点指标观察者，使指标随事件更新。
     metrics_observer = MetricsObserver()
     e.observers.add_observer(metrics_observer)
@@ -251,7 +251,7 @@ class TestDispatchSerial:
                 return current_id
 
         executor = _make_executor(_square)
-        executor.ctree_client = _SequentialCtreeStub()
+        executor.ctree = _SequentialCtreeStub()
         dispatch = TaskDispatch(executor, executor.func, max_workers=1)
         collector_a: Queue[Any] = Queue()
         collector_b: Queue[Any] = Queue()

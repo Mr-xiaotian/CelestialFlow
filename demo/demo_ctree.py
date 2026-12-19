@@ -76,10 +76,10 @@ def _client_name(target: Any) -> str:
     """
     返回目标对象当前事件客户端的完整类型名。
 
-    :param target: 持有 ``ctree_client`` 属性的任务图或节点
+    :param target: 任务图（持 ``ctree_client``）或节点（持 ``ctree``）
     :return: ``模块名.类名`` 形式的事件客户端类型名
     """
-    client_type = type(target.ctree_client)
+    client_type = type(target.ctree)
     return f"{client_type.__module__}.{client_type.__name__}"
 
 

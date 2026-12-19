@@ -117,8 +117,8 @@ class TestTaskGraphBasic:
         graph.set_ctree(ctree_client)
 
         assert graph.ctree_client is ctree_client
-        assert node1.ctree_client is ctree_client
-        assert node2.ctree_client is ctree_client
+        assert node1.ctree is ctree_client
+        assert node2.ctree is ctree_client
 
     def test_graph_node_lookup_unknown_node_raises(self):
         """显式按节点注入任务时，不存在的节点名称应抛出 NodeNotFoundError。"""
