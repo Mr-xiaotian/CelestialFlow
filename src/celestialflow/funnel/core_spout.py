@@ -7,7 +7,7 @@ from threading import Thread
 from typing import Any
 
 from ..runtime.util_errors import CelestialFlowError, RuntimeStateError
-from ..runtime.util_types import TERMINATION_SIGNAL, TerminationSignal
+from ..runtime.util_types import FunnelTerminationSignal
 from .util_count import PendingCounter
 
 
@@ -40,7 +40,7 @@ class BaseSpout:
         """
         while True:
             record = self._queue.get()
-            if isinstance(record, TerminationSignal):
+            if isinstance(record, FunnelTerminationSignal):
                 break
 
             try:
@@ -56,7 +56,7 @@ class BaseSpout:
         if self._thread is None:
             return
 
-        self._queue.put(TERMINATION_SIGNAL)
+        self._queue.put(FunnelTerminationSignal())
 
         if self._thread.is_alive():
             self._thread.join(timeout=5)

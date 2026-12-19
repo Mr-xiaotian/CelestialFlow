@@ -6,6 +6,10 @@ from enum import IntEnum
 from typing import Protocol
 
 
+class FunnelTerminationSignal:
+    """用于在funnel中标记终止的哨兵对象"""
+    pass
+
 class TerminationSignal:
     """用于标记任务队列终止的哨兵对象"""
 
