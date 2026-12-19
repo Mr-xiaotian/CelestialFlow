@@ -21,16 +21,9 @@ class TaskInQueue[T]:
     _termination_dict: dict[str, int]
 
     # ==== 初始化 ====
-    def __init__(
-        self,
-        maxsize: int = 0,
-    ) -> None:
-        """
-        初始化任务入队
-
-        :param maxsize: 队列最大容量，默认为 0（无限制）
-        """
-        self.queue = Queue(maxsize=maxsize)
+    def __init__(self) -> None:
+        """初始化任务入队，内部使用无界队列。"""
+        self.queue = Queue()
 
         self.source_names = []
         self._termination_dict = {}

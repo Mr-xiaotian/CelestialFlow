@@ -97,7 +97,6 @@ class BaseTaskNode[T, R, Y]:
         execution_mode: str = "serial",
         max_workers: int | None = None,
         max_retries: int = 1,
-        max_queue_size: int = 0,
         max_info: int = 50,
         skip_func: Callable[[T], bool] | None = None,
         delay_func: Callable[[int], float] | None = None,
@@ -110,7 +109,6 @@ class BaseTaskNode[T, R, Y]:
         :param execution_mode: 执行模式，可选 'serial', 'thread', 'async'，默认 'serial'
         :param max_workers: 同时处理数量，默认根据 CPU 核心数动态调整
         :param max_retries: 任务的最大重试次数, 默认值为 1，表示每个任务最多执行两次（一次正常执行 + 一次重试）
-        :param max_queue_size: 任务输入队列的最大容量，默认为 0，表示无限制
         :param max_info: 日志中每条信息的最大长度，默认 50
         :param skip_func: 任务跳过判定函数，接受单个任务参数并返回 ``bool``；
             返回 ``True`` 时该任务不执行 ``func`` 而直接记为跳过，默认 ``None`` 表示不跳过任何任务
@@ -130,7 +128,6 @@ class BaseTaskNode[T, R, Y]:
         self.max_workers = max_workers or min(32, (os.cpu_count() or 1) + 4)
         self.max_retries = max(max_retries, 0)
         self.retry_exceptions = ()
-        self.max_queue_size = max_queue_size
         self.max_info = max_info
 
         self.set_ctree(LocalEventClient())
@@ -140,9 +137,7 @@ class BaseTaskNode[T, R, Y]:
         self._dispatch = TaskDispatch(
             cast(BaseTaskNode[T, R, Y], self), self.func, self.max_workers
         )
-        self.task_queue = TaskInQueue(
-            maxsize=self.max_queue_size,
-        )
+        self.task_queue = TaskInQueue()
         self.yield_queue = TaskOutQueue()
         self.observers = ObserverHub()
         self.tickers = TickHub()

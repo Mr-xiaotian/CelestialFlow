@@ -29,7 +29,6 @@ def _get_clone_init_kwargs(
         "execution_mode": node.execution_mode,
         "max_workers": node.max_workers,
         "max_retries": node.max_retries,
-        "max_queue_size": node.max_queue_size,
         "max_info": node.max_info,
         "skip_func": node.skip_func,
         "delay_func": node.delay_func,
