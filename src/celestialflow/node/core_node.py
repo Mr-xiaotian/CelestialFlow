@@ -83,7 +83,7 @@ class BaseTaskNode[T, R, Y]:
     func: Callable[[T], R] | Callable[[T], Awaitable[R]]
     skip_func: Callable[[T], bool] | None
     delay_func: Callable[[int], float] | None
-    ctree_client: EventClient
+    ctree: EventClient
     observers: ObserverHub
     tickers: TickHub
 
@@ -252,13 +252,13 @@ class BaseTaskNode[T, R, Y]:
                 f"execution_mode is 'async' but '{self.func.__name__}' is not a coroutine function"
             )
 
-    def set_ctree(self, ctree_client: EventClient) -> None:
+    def set_ctree(self, ctree: EventClient) -> None:
         """
         设置节点使用的事件客户端。
 
-        :param ctree_client: 事件客户端实例
+        :param ctree: 事件客户端实例
         """
-        self.ctree_client = ctree_client
+        self.ctree = ctree
 
     def set_name(self, name: str) -> None:
         """
@@ -344,7 +344,7 @@ class BaseTaskNode[T, R, Y]:
 
         :param task: 原始任务数据
         """
-        input_id = self.ctree_client.emit(
+        input_id = self.ctree.emit(
             CTreeEvent.TASK_INPUT,
         )
         envelope: TaskEnvelope[T] = TaskEnvelope(task, input_id)
@@ -367,7 +367,7 @@ class BaseTaskNode[T, R, Y]:
         """
         放入终止信号到队列。
         """
-        termination_id = self.ctree_client.emit(
+        termination_id = self.ctree.emit(
             CTreeEvent.TERMINATION_INPUT,
         )
         signal = TerminationSignal(termination_id, source="input")
@@ -399,18 +399,6 @@ class BaseTaskNode[T, R, Y]:
 
     # ==== 结果处理 ====
 
-    def on_task_success(
-        self, task_envelope: TaskEnvelope[T], result: R, start_perf: float
-    ) -> None:
-        """
-        统一处理成功任务
-
-        :param task_envelope: 完成的任务
-        :param result: 任务的结果
-        :param start_perf: 任务开始时间
-        """
-        raise NotImplementedError
-
     def on_task_start(self, task_envelope: TaskEnvelope[T]) -> None:
         """
         记录任务开始执行：广播开始事件。
@@ -433,6 +421,44 @@ class BaseTaskNode[T, R, Y]:
             )
         )
 
+    def on_task_skip(self, task_envelope: TaskEnvelope[T]) -> None:
+        """
+        记录被跳过的任务：发布跳过事件并持久化跳过信息。
+
+        :param task_envelope: 被跳过的任务
+        """
+        task = task_envelope.get_task()
+        task_id = task_envelope.get_id()
+
+        skip_id = self.ctree.emit(
+            CTreeEvent.TASK_SKIP,
+            parents=[task_id],
+        )
+
+        task_repr = self.get_repr(task)
+        self.observers.on_event(
+            TaskSkipEvent(
+                node=self.get_name(),
+                task=task,
+                task_repr=task_repr,
+                task_id=task_id,
+                skip_id=skip_id,
+                timestamp=time.time(),
+            )
+        )
+
+    def on_task_success(
+        self, task_envelope: TaskEnvelope[T], result: R, start_perf: float
+    ) -> None:
+        """
+        统一处理成功任务
+
+        :param task_envelope: 完成的任务
+        :param result: 任务的结果
+        :param start_perf: 任务开始时间
+        """
+        raise NotImplementedError
+
     def on_task_fail(
         self,
         task_envelope: TaskEnvelope[T],
@@ -447,7 +473,7 @@ class BaseTaskNode[T, R, Y]:
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
 
-        error_id = self.ctree_client.emit(
+        error_id = self.ctree.emit(
             CTreeEvent.TASK_ERROR,
             parents=[task_id],
         )
@@ -461,32 +487,6 @@ class BaseTaskNode[T, R, Y]:
                 exception=exception,
                 task_id=task_id,
                 error_id=error_id,
-                timestamp=time.time(),
-            )
-        )
-
-    def on_task_skip(self, task_envelope: TaskEnvelope[T]) -> None:
-        """
-        记录被跳过的任务：发布跳过事件并持久化跳过信息。
-
-        :param task_envelope: 被跳过的任务
-        """
-        task = task_envelope.get_task()
-        task_id = task_envelope.get_id()
-
-        skip_id = self.ctree_client.emit(
-            CTreeEvent.TASK_SKIP,
-            parents=[task_id],
-        )
-
-        task_repr = self.get_repr(task)
-        self.observers.on_event(
-            TaskSkipEvent(
-                node=self.get_name(),
-                task=task,
-                task_repr=task_repr,
-                task_id=task_id,
-                skip_id=skip_id,
                 timestamp=time.time(),
             )
         )
@@ -508,7 +508,7 @@ class BaseTaskNode[T, R, Y]:
         """
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
-        retry_id = self.ctree_client.emit(
+        retry_id = self.ctree.emit(
             CTreeEvent.TASK_RETRY,
             parents=[task_id],
         )

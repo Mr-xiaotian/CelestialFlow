@@ -98,7 +98,7 @@ class TaskDispatch[T, R, Y]:
         :return: 合并后的终止信号
         """
         parent_ids = termination_pool.ids
-        termination_id: int = self._task_node.ctree_client.emit(
+        termination_id: int = self._task_node.ctree.emit(
             CTreeEvent.TERMINATION_MERGE,
             parents=parent_ids,
         )

@@ -42,7 +42,7 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
 
-        result_id = self.ctree_client.emit(
+        result_id = self.ctree.emit(
             CTreeEvent.TASK_SUCCESS,
             parents=[task_id],
         )
@@ -65,7 +65,7 @@ class TaskExecutor[T, R](BaseTaskNode[T, R, R]):
         )
 
         for target_name in self.yield_queue.get_target_names():
-            downstream_input_id = self.ctree_client.emit(
+            downstream_input_id = self.ctree.emit(
                 CTreeEvent.TASK_INPUT,
                 parents=[result_id],
             )
@@ -112,7 +112,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
         result_list = list(result)
-        result_id = self.ctree_client.emit(
+        result_id = self.ctree.emit(
             CTreeEvent.TASK_SUCCESS,
             parents=[task_id],
         )
@@ -136,7 +136,7 @@ class TaskSplitter[T, RItem](BaseTaskNode[T, Iterable[RItem], RItem]):
 
         for target_name in self.yield_queue.get_target_names():
             for item in result_list:
-                downstream_input_id = self.ctree_client.emit(
+                downstream_input_id = self.ctree.emit(
                     CTreeEvent.TASK_INPUT,
                     parents=[result_id],
                 )
@@ -185,7 +185,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
 
         task = task_envelope.get_task()
         task_id = task_envelope.get_id()
-        result_id = self.ctree_client.emit(
+        result_id = self.ctree.emit(
             CTreeEvent.TASK_SUCCESS,
             parents=[task_id],
         )
@@ -208,7 +208,7 @@ class TaskRouter[T, Y](BaseTaskNode[T, dict[str, Y], Y]):
         )
 
         for target, yie in result.items():
-            downstream_input_id = self.ctree_client.emit(
+            downstream_input_id = self.ctree.emit(
                 CTreeEvent.TASK_INPUT,
                 parents=[result_id],
             )
