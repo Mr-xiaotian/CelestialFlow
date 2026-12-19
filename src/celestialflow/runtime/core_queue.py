@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from queue import Empty, Queue
-from typing import Any
 
 from .core_envelope import TaskEnvelope
 from .util_errors import (
@@ -174,7 +173,7 @@ class TaskInQueue[T]:
 class TaskOutQueue[T]:
     """任务输出队列，将任务广播到一个或多个下游队列通道。"""
 
-    _queues: dict[str, Queue[TaskEnvelope[T] | TerminationSignal]]  # name → queue
+    _queues: dict[str, TaskInQueue[T]]  # name → queue
 
     # ==== 初始化 ====
     def __init__(self) -> None:
@@ -185,7 +184,7 @@ class TaskOutQueue[T]:
 
     # ==== 入队 ====
 
-    def add_queue(self, name: str, queue: Any) -> None:
+    def add_queue(self, name: str, queue: TaskInQueue[T]) -> None:
         """
         添加一个输出队列到队列列表中
 

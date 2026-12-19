@@ -60,11 +60,10 @@ class BaseSpout:
 
         if self._thread.is_alive():
             self._thread.join(timeout=5)
+        self._after_stop()
+
         if self._thread.is_alive():
             raise RuntimeStateError("Spout thread did not terminate within 5 seconds.")
-
-        self._thread = None
-        self._after_stop()
 
     def get_queue(self) -> Queue[Any]:
         """获取监听器的输入队列。"""

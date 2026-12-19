@@ -37,7 +37,7 @@ class PendingCounter:
         :rtype: int
         """
         with self._lock:
-            self._count -= 1
+            self._count = max(self._count-1, 0)
             return self._count
 
     def get_count(self) -> int:
